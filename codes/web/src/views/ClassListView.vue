@@ -205,36 +205,34 @@ function selectTab(tab) {
         v-if="!loading && visibleClasses.length && showPager"
         class="pager pager--stack"
       >
-        <div class="pager__row">
+        <div class="pager__sizes">
           <span class="pager__label">每页</span>
-          <div class="segmented">
-            <button
-              v-for="option in PAGE_SIZE_OPTIONS"
-              :key="option.value"
-              class="segmented__btn"
-              :class="{ 'segmented__btn--on': pageSize === option.value }"
-              type="button"
-              @click="setPageSize(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
+          <button
+            v-for="option in PAGE_SIZE_OPTIONS"
+            :key="option.value"
+            class="pager__size"
+            :class="{ 'pager__size--on': pageSize === option.value }"
+            type="button"
+            @click="setPageSize(option.value)"
+          >
+            {{ option.label }}
+          </button>
         </div>
 
-        <div v-if="totalPages > 1" class="pager__row">
+        <div v-if="totalPages > 1" class="pager__nav">
           <button
-            class="btn btn--ghost btn--sm"
+            class="btn btn--ghost btn--sm pager__nav-btn"
             type="button"
             :disabled="page === 1"
             @click="goPage(-1)"
           >
             上一页
           </button>
-          <span class="pager__info">
-            第 {{ page }} / {{ totalPages }} 页 · 共 {{ visibleClasses.length }} 个班
+          <span class="pager__page">
+            第 {{ page }} 页，共 {{ totalPages }} 页
           </span>
           <button
-            class="btn btn--ghost btn--sm"
+            class="btn btn--ghost btn--sm pager__nav-btn"
             type="button"
             :disabled="page === totalPages"
             @click="goPage(1)"
@@ -242,7 +240,6 @@ function selectTab(tab) {
             下一页
           </button>
         </div>
-        <p v-else class="pager__info">共 {{ visibleClasses.length }} 个班</p>
       </div>
     </div>
 

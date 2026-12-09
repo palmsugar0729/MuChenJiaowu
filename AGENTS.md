@@ -308,8 +308,11 @@ codes/web/src/
   ⚠️ **班级详情「加学生」的候选名单也要分页**：用 `usePagination(candidates, { syncUrl: false })`，
   它是同一页面临时打开的面板，页码 / 条数走组件内状态，**不要占 URL**，别和班级列表的 `?page=` / `?size=` 打架
 - **分页条只在「超过 5 条」或「用户主动选了非默认条数」时出现**：列表只有 3 条时不显示；
-  但选了 10 / 全部后要留着，否则没法切回 5 条。`base.css` 的 `.pager--stack` / `.pager__row` 是给
-  「每页条数」那排用的，`.pager` 原样保留给 `MyApprovalListView` 的单行分页
+  但选了 10 / 全部后要留着，否则没法切回 5 条。`base.css` 的 `.pager--stack`（竖排）+
+  `.pager__sizes`（条数选项在上）/ `.pager__nav`（上一页左、页码居中、下一页右）是给
+  「每页条数」那套用的；`.pager` 原样保留给 `MyApprovalListView` 的单行分页。
+  ⚠️ 条数按钮用 `.pager__size`（32px 扁按钮），**不要再套 `.segmented`** —— 那套是
+  44px 的大分段控件，塞进来又高又会把「10 条」挤成两行（bug_013）
 - **对话框和页面提示是两个东西**：「要不要做」用 `confirmAction`（有取消）；「做完了 / 出错了」用页面里的 `.notice` / `.alert`。⚠️ 两者**互斥**：动手前先把两条都清空（`error.value = ''; notice.value = ''`），**且必须在校验之前**——写在 `busy.value = true` 后面，校验失败 `return` 时根本走不到，上一次的成功提示就留在屏幕上（用户 2026-11-25 报的 C11 就是这个）
 - **密码框一律用 `components/PasswordField.vue`**，不要手写 `<input type="password">`。眼睛图标是**标配**（用户 2026-10-05 定的），默认闭眼。里面的 toggle 按钮**必须写 `type="button"`**——漏了它就会触发表单提交
 - **班级规则、容量、分类卡都不要在页面里硬编码**，走 `stores/meta.js` 取 `GET /classes/rules`（`classTypeRule()` 判前缀、`capacityFor()` 查上限、`classTabs` 出列表顶部的卡）。那份只做**即时反馈**（输入 YDY001 自动锁 1对1、班级满了就把「加学生」置灰），**真相源在后端** `core/class_rules.py`，两边不一致也写不进脏数据

@@ -379,37 +379,34 @@ async function removeClass() {
             <!-- 候选名单默认一页 5 个，可切 5 / 10 / 全部（用户 2026-12-09 加）。
                  勾选跨页保留，选完直接点下面的「加入」 -->
             <div v-if="showCandidatePager" class="pager pager--stack">
-              <div class="pager__row">
+              <div class="pager__sizes">
                 <span class="pager__label">每页</span>
-                <div class="segmented">
-                  <button
-                    v-for="option in PAGE_SIZE_OPTIONS"
-                    :key="option.value"
-                    class="segmented__btn"
-                    :class="{ 'segmented__btn--on': candidatePageSize === option.value }"
-                    type="button"
-                    @click="setCandidatePageSize(option.value)"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
+                <button
+                  v-for="option in PAGE_SIZE_OPTIONS"
+                  :key="option.value"
+                  class="pager__size"
+                  :class="{ 'pager__size--on': candidatePageSize === option.value }"
+                  type="button"
+                  @click="setCandidatePageSize(option.value)"
+                >
+                  {{ option.label }}
+                </button>
               </div>
 
-              <div v-if="candidateTotalPages > 1" class="pager__row">
+              <div v-if="candidateTotalPages > 1" class="pager__nav">
                 <button
-                  class="btn btn--ghost btn--sm"
+                  class="btn btn--ghost btn--sm pager__nav-btn"
                   type="button"
                   :disabled="candidatePage === 1"
                   @click="goCandidatePage(-1)"
                 >
                   上一页
                 </button>
-                <span class="pager__info">
-                  第 {{ candidatePage }} / {{ candidateTotalPages }} 页 ·
-                  共 {{ candidates.length }} 人
+                <span class="pager__page">
+                  第 {{ candidatePage }} 页，共 {{ candidateTotalPages }} 页
                 </span>
                 <button
-                  class="btn btn--ghost btn--sm"
+                  class="btn btn--ghost btn--sm pager__nav-btn"
                   type="button"
                   :disabled="candidatePage === candidateTotalPages"
                   @click="goCandidatePage(1)"
@@ -417,7 +414,6 @@ async function removeClass() {
                   下一页
                 </button>
               </div>
-              <p v-else class="pager__info">共 {{ candidates.length }} 人</p>
             </div>
 
             <div class="toolbar">

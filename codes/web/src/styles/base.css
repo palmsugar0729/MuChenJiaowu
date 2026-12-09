@@ -684,13 +684,14 @@ button.list__item:active {
 .pager--stack {
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 10px;
 }
 
-.pager__row {
+/* 每页条数那一行 */
+.pager__sizes {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .pager__label {
@@ -699,9 +700,46 @@ button.list__item:active {
   white-space: nowrap;
 }
 
-/* 条数选择用系统里已有的分段控件；放进 pager 行后不要再顶一段间距 */
-.pager .segmented {
-  margin-top: 0;
+/* 条数按钮：比普通按钮扁一档（用户 2026-12-09 要求），不换行 */
+.pager__size {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pager__size--on {
+  border-color: var(--color-primary-dark);
+  background: var(--color-primary-light);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+/* 上一页在左、页码居中、下一页在右 */
+.pager__nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pager__nav-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.pager__page {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 .pager__info {

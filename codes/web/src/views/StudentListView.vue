@@ -159,36 +159,34 @@ watch([classId, showInactive], reloadFromFirstPage)
 
       <!-- 默认一页 5 个，可切 5 / 10 / 全部（用户 2026-12-09 加） -->
       <div v-if="!loading && students.length && showPager" class="pager pager--stack">
-        <div class="pager__row">
+        <div class="pager__sizes">
           <span class="pager__label">每页</span>
-          <div class="segmented">
-            <button
-              v-for="option in PAGE_SIZE_OPTIONS"
-              :key="option.value"
-              class="segmented__btn"
-              :class="{ 'segmented__btn--on': pageSize === option.value }"
-              type="button"
-              @click="setPageSize(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
+          <button
+            v-for="option in PAGE_SIZE_OPTIONS"
+            :key="option.value"
+            class="pager__size"
+            :class="{ 'pager__size--on': pageSize === option.value }"
+            type="button"
+            @click="setPageSize(option.value)"
+          >
+            {{ option.label }}
+          </button>
         </div>
 
-        <div v-if="totalPages > 1" class="pager__row">
+        <div v-if="totalPages > 1" class="pager__nav">
           <button
-            class="btn btn--ghost btn--sm"
+            class="btn btn--ghost btn--sm pager__nav-btn"
             type="button"
             :disabled="page === 1"
             @click="goPage(-1)"
           >
             上一页
           </button>
-          <span class="pager__info">
-            第 {{ page }} / {{ totalPages }} 页 · 共 {{ students.length }} 人
+          <span class="pager__page">
+            第 {{ page }} 页，共 {{ totalPages }} 页
           </span>
           <button
-            class="btn btn--ghost btn--sm"
+            class="btn btn--ghost btn--sm pager__nav-btn"
             type="button"
             :disabled="page === totalPages"
             @click="goPage(1)"
@@ -196,7 +194,6 @@ watch([classId, showInactive], reloadFromFirstPage)
             下一页
           </button>
         </div>
-        <p v-else class="pager__info">共 {{ students.length }} 人</p>
       </div>
     </div>
 

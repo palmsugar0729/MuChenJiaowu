@@ -215,7 +215,7 @@ async function withdraw(row) {
           </div>
         </div>
 
-        <!-- 只有一页就不显示分页条：一个孤零零的「第 1 / 1 页」只会让人以为还有 -->
+        <!-- 只有一页就不显示分页条：一个孤零零的「第 1 页，共 1 页」只会让人以为还有 -->
         <div v-if="totalPages > 1" class="pager">
           <button
             class="btn btn--ghost btn--sm"
@@ -226,7 +226,7 @@ async function withdraw(row) {
             上一页
           </button>
           <span class="pager__info">
-            第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ rows.length }} 条
+            第 {{ currentPage }} 页，共 {{ totalPages }} 页
           </span>
           <button
             class="btn btn--ghost btn--sm"
