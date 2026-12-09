@@ -179,13 +179,14 @@ codes/server/
 - **取消课程要退回课时**：删掉该课的 `consume` 流水，学生余额自然回升；但 `attendance` 行**刻意保留**（「本来安排了后来取消」的痕迹）
 - **三种「课时」不能混**：教师课时费 / 班级已上课时 / 学生独立余额
 - **改期走审批**：老师 `POST /lessons/{id}/reschedule` 只往 `approvals` 写一条 pending，**课程时间当场不动**；管理员 `POST /approvals/{id}/approve` 才真的改 `lessons.lesson_date` / `start_time`。管理员自己改仍走 `PATCH /lessons/{id}`，**免审批、不产生待办**（审批人审批自己是走过场）。⚠️ 改期申请**只带日期和时间** —— 改 `hours` 动的是钱，换班换老师是取消重排，那些是管理员 `PATCH` 的范围
+- **老师排课也走审批**（用户 2026-12-09 试运行反馈定）：`POST /lessons/request` 只写一条 `approvals.type='lesson_create'` 的 pending，**不建课**；管理员 `POST /approvals/{id}/approve` 按 `type` 分流，通过那一刻才建课。⚠️ `lesson_create.target_id = 0` 是**哨兵**（target_id NOT NULL、lesson rowid 从 1 起），**不是真的课**。⚠️ 老师只能给自己排：`LessonRequestCreate` 里**没有 `teacher_id`**，服务端强制 `actor.id`；要给别的老师排由管理员走 `POST /lessons`。⚠️ 提交时和通过时**各跑一次 `prepare_scheduling()`**（班级启用 / 小班满 3 人 / 时长 / 老师启用），期间情况变了通过会 400、申请仍 pending。⚠️ 同一老师 + 同班 + 同一天 + 同一开始时间已有 pending 时再提是 **400**，否则双击就是两节重复课
 - **审批三种操作只允许 `pending`**（撤回 / 通过 / 驳回），其余 **409**「该申请已处理，请刷新后重试」（跟课程生命周期一路，**不是**班级/学生那种 400）。⚠️ 但「同一节课已有 pending 时再提申请」是 **400** —— 那是「你这次请求不合法」，不是状态冲突
 - **`approve` 里要做第二次 `assert_scheduled`**：申请挂着的期间课可能已被完成或取消，那时再改它等于改一节已经扣过课时、工资表上已有记录的课 → 409。`tests/test_approvals.py::test_通过之前课程被完成会报409` 就是冲着这一行来的
 - **申请理由必填、驳回理由选填**（用户 2026-10-10 定的）。理由空串一律存 `None`，库里只有「有理由 / 没理由」两种
-- **`approvals.target_id` 不是声明外键**（裸 `int` 指向 `lessons.id`），而 SQLite 的 `INTEGER PRIMARY KEY` 会**复用**被删掉的 rowid → 悬空的审批会挂到一节毫不相干的新课上。所以 `services/lessons.delete_lesson()` 里**必须**跟着删审批行（它本来就在删 `attendance`，同一个修法）。⚠️ 但**完成 / 取消课程刻意不清** —— 那正是上面那条 409 守卫要拦的场景，管理员靠**驳回**清掉它
-- **审批读模型（`services/approvals.py`）必须 `outerjoin`**，不是 `join`：课被删了那行也得能出得来（`ApprovalRead` 对缺失字段已兜底成 `None` / `""`）。`latest_for_lesson` 按 **`id desc`** 取最近一条（id 单调，同秒也定得出胜负），⚠️ 别「顺手修正」成 `requested_at`
+- **`approvals.target_id` 不是声明外键**（裸 `int` 指向 `lessons.id`；`lesson_create` 用 **0** 当哨兵），而 SQLite 的 `INTEGER PRIMARY KEY` 会**复用**被删掉的 rowid → 悬空的审批会挂到一节毫不相干的新课上。所以 `services/lessons.delete_lesson()` 里**必须**跟着删审批行（它本来就在删 `attendance`，同一个修法）。⚠️ 但**完成 / 取消课程刻意不清** —— 那正是上面那条 409 守卫要拦的场景，管理员靠**驳回**清掉它
+- **审批读模型（`services/approvals.py`）必须 `outerjoin`**，不是 `join`：课被删了那行也得能出得来（`ApprovalRead` 对缺失字段已兜底成 `None` / `""`）。⚠️ `lesson_create` 的课还不存在（`target_id=0`），`_to_read` 按 `type` 分支，班级名 / 老师名 / 课时从 payload 快照里出。`latest_for_lesson` 按 **`id desc`** 取最近一条（id 单调，同秒也定得出胜负），⚠️ 别「顺手修正」成 `requested_at`
 - **审批列表按 `id` 升序**（先提的排前面）：那是份**待办**，老申请不该被新申请压到屏幕外面 —— 那正是最该先处理的那条
-- **`/approvals/my` 只给老师看自己的**（2026-10-29 加回来）：课程详情页只带最近一条申请，提交过两次之后前一条（比如撤回的那条）就看不见了，所以「我的」页给一个入口列全部历史。它按 **`id desc`**（新的在上，跟 `latest_for_lesson` 同口径），**只读**——撤回仍然在课程详情页做。管理员调用拿到空列表，不额外 403
+- **`/approvals/my` 只给老师看自己的**（2026-10-29 加回来）：课程详情页只带最近一条申请，提交过两次之后前一条（比如撤回的那条）就看不见了，所以「我的」页给一个入口列全部历史。它按 **`id desc`**（新的在上，跟 `latest_for_lesson` 同口径）。⚠️ 改期申请的撤回仍在课程详情页；**排课申请没有课程详情页**，所以 pending 时在「我的申请」页给一个撤回按钮。管理员调用拿到空列表，不额外 403
 - **`payload` 只由 `services/approvals.py` 自己写、自己读**（`dump_reschedule` / `parse_reschedule`）。解析失败 → **500 不吞** —— 吞掉会让管理员对着一份「空的」申请点通过，课改了却看不出改了什么
 - **计薪只算 `status='completed'` 的课**，课时费 = `hours × lessons.rate`（**快照**）。`GET /attendance/my`、`/summary`、`/export` 三处**共用 `services/payroll.month_rows()` 同一条查询**，汇总由明细行现加（不写 `GROUP BY`，免得引入第二种口径）——屏幕上看到多少，下载下来就是多少
 - **工资表必须与桌面版逐单元格一致**：那张表是交给领导的，格式一个字都不能改。⚠️ 是**单元格**一致不是**字节**一致（openpyxl 每次 `save()` 都往 `docProps/core.xml` 写时间戳）。`tests/test_export.py` 直接加载 `codes/desktop/excel_exporter.py` 对拍，`dist/records.json` 那份真实数据也再对一遍
@@ -193,6 +194,7 @@ codes/server/
 - **导出月份 `month` 必填，不做「省略 = 当月」**：服务器时区若是 UTC，月初 00:00~08:00 会把当月算成上个月。前端一律用 `monthOf(todayISO())` 按本地时间算好再传
 - **已停用的老师照样能查、能导**：离职老师的历史工资是**欠着人家的**。⚠️ 查人时**不能**用 `get_active_teacher_or_400`（那个要求 `is_active`），按 id 查、查不到 404
 - **Excel sheet 名必须清洗**：≤31 字符、不许含 `: \ / ? * [ ]`、重名加 `(2)`。⚠️ **重名只加后缀，绝不合并** —— 合并会把两个人的工资算进同一张表，那是少发一个人的钱
+- **学生上课记录导出只认 `status='completed'` 的课**（用户 2026-12-09 试运行反馈）：`GET /students/{id}/lessons/export`，列日期 / 星期 / 开始时间 / 课时 / 班级 / 班型 / 任课老师 / 出勤 / 上课内容。⚠️ 请假、缺勤**照样列出来并标状态**（那也是真实考勤记录）；已取消、还没上的课不算。⚠️ 从 `attendance` 出发查，不从 `hour_transactions` —— consume 只能说「扣了课时」，小班请假的人也有 consume，证明不了人来没来。⚠️ 中文文件名走 `core/files.content_disposition`，跟工资表共用
 - **响应体不包一层**：成功直接返回数据，失败是 `{"detail": "..."}` + 状态码。前端判断成败看状态码，不看包装层
 - **角色修改本期没做**：纯范围控制，不是因为有风险——改角色时 `user.id` 不变，历史不受影响。⚠️ **要加就直接加，绝不要用「新建号 + 改 `lessons.teacher_id`」来绕**，那才是真改写历史
 - **账号只停用不删除**：`is_active=False`，记录留着。它挂在课程的 `teacher_id`、审批的 `created_by` 上
@@ -283,11 +285,12 @@ codes/web/src/
 - ⚠️ **表单页（新建 / 编辑）不放底栏**：填一半误触就全没了，那边用明确的「保存 / 取消」
 - **「合同」tab 只给管理员看**：`TabBar` 按 `auth.isAdmin` 过滤，`router/index.js` 的守卫再兜一道（手输 URL / 旧书签也得挡），**不能只靠按钮隐藏**。⚠️ 守卫的判据是路由上的 **`meta.adminOnly`**，**不要**回去写 `to.name === 'contract-list'` 那种硬编码 —— 每加一个管理员页面就得回来改一次，漏了就是个静默的权限漏洞（审批待办 `/lessons/approvals` 也挂了同一个标记）
 - ★ **审批待办页的名字故意叫 `lesson-approval-list`**（路径 `/lessons/approvals`，不是 `/approvals`）：`TabBar.isActive` 是剥掉 `-list` 后**按前缀**点亮 tab 的，名字以 `lesson` 开头才点亮「课程」tab。叫 `approval-list` 会**五个 tab 全灭**，用户看着就像页面坏了
-- **「有 N 条改期申请待处理」横幅要日视图和月视图各放一条**（`LessonListView` + `LessonMonthView`）：它们是同一个「课程」页的两种视图，只放一边等于切过去就看不见待办了。样式是 `base.css` 里**共用**的 `.banner`（不放 scoped，同 `.lesson__content` 的先例）
+- **「有 N 条申请待处理」横幅要日视图和月视图各放一条**（`LessonListView` + `LessonMonthView`）：它们是同一个「课程」页的两种视图，只放一边等于切过去就看不见待办了。样式是 `base.css` 里**共用**的 `.banner`（不放 scoped，同 `.lesson__content` 的先例）
 - ⚠️ **横幅的角标放在 `onMounted`，不要进 `load()`**：`load()` 是 date / month 驱动的（翻一天跑一次），而审批数跟看哪天毫无关系，塞进去就变成翻一天拉一次审批。拉失败要**吞掉** —— 角标只是提醒，坏了不该把整个课程页拖下水
-- **改期申请有两个去处，别混**：**当下那条**就地显示在课程详情页（`lesson.approval`，只带最近一条）；**全部历史**在「我的」页 →「我的改期申请」（`/me/approvals`，走 `GET /approvals/my`）。用户 2026-10-29 报的正是「提交两次后第一次看不见了」——那条撤回的记录一直在库里，只是详情页只取一条。那一页**只读**，撤回仍在课程详情页
-- ★ **「我的改期申请」页的名字叫 `me-approval-list`**（路径 `/me/approvals`）：TabBar 前缀点亮要求以 **`me`** 开头（tab 名就是 `me`）。⚠️ 叫 `mine-approval-list` 会**五个 tab 全灭**——`mine` 和 `me` 不是前缀关系，这种错看着就像页面坏了
-- **「我的改期申请」一页 10 条**（用户 2026-10-29 定的），页码在 **`route.query.page`**。分页是**前端切**的 —— 后端 `/approvals/my` 照样一次返回全部，一个老师一辈子的申请也就几十条，不值得为它加一套 `offset/limit/total` 契约。⚠️ 渲染前要**用总页数夹一次** `currentPage`（数据变少 / `?page=99` 手改会显示一张空白页，看着像没数据），并用 `watch([page, totalPages])` 把越界的 URL 修回来 —— **两个都要盯**，只盯 `totalPages` 会漏掉「数据压根没超过 10 条」那种（它没变化，`?page=5` 就一直挂在地址栏）
+- **申请有两个去处，别混**：**当下那条**就地显示在课程详情页（`lesson.approval`，只带最近一条改期申请）；**全部历史**在「我的」页 →「我的申请」（`/me/approvals`，走 `GET /approvals/my`，排课 + 改期都列）。用户 2026-10-29 报的正是「提交两次后第一次看不见了」——那条撤回的记录一直在库里，只是详情页只取一条。⚠️ 改期申请的撤回仍在课程详情页；**排课申请没有课程详情页**，pending 时在「我的申请」页撤回
+- ★ **「我的申请」页的名字仍是 `me-approval-list`**（路径 `/me/approvals`）：TabBar 前缀点亮要求以 **`me`** 开头（tab 名就是 `me`）。⚠️ 叫 `mine-approval-list` 会**五个 tab 全灭**——`mine` 和 `me` 不是前缀关系，这种错看着就像页面坏了
+- **「我的申请」一页 10 条**（用户 2026-10-29 定的），页码在 **`route.query.page`**。分页是**前端切**的 —— 后端 `/approvals/my` 照样一次返回全部，一个老师一辈子的申请也就几十条，不值得为它加一套 `offset/limit/total` 契约。⚠️ 渲染前要**用总页数夹一次** `currentPage`（数据变少 / `?page=99` 手改会显示一张空白页，看着像没数据），并用 `watch([page, totalPages])` 把越界的 URL 修回来 —— **两个都要盯**，只盯 `totalPages` 会漏掉「数据压根没超过 10 条」那种（它没变化，`?page=5` 就一直挂在地址栏）
+- **排课表单按角色切换「排课 / 申请排课」**（用户 2026-12-09 定）：老师那侧**不显示老师下拉**（后端强制就是自己）、必填申请理由、不显示连续排课；提交成功后停在本页说明「还没建课」，别跳去一个还不存在的课程详情页。管理员那侧跟以前一样直接排课
 - ★ **页面垂直节奏统一在 `base.css` 的 `.page__inner > * + * { margin-top: 16px }`**：以前 `.card` / `.segmented` / `.list` / `.empty` 都没有下边距，靠三个视图各自的 scoped `.card { margin-top }` 打补丁，漏一个视图就贴死（用户 2026-10-29 报的「日期框和课程框严丝合缝」）。**新加块不要再单独补 margin-bottom**，相邻兄弟的外边距会合并，已有的 `.section`（20）/ `.toolbar`（16）/ `.hint`（16）不会被叠成两倍
 - ⚠️ **`<input type="time">` 给的是 `HH:MM`，提交前要补 `:00`**（后端要 `HH:MM:SS`）；反过来显示时用 `formatTime()` 截回 `HH:MM`。改期表单和排课表单都踩这个
 - **组件只抽真正重复的东西**：现在只有 `AppHeader.vue` / `TabBar.vue` / `PasswordField.vue` / `AppDialog.vue` / `LessonTimeline.vue` 五个，理由都一样——**重复次数够多，且内部有点真逻辑**（返回/标题的组合、tab 高亮与角色过滤、密码显隐、对话框的 Promise 与遮罩、时间轴的叠簇分栏）。**列表行、表单字段、三态分段控件、分类卡都用 CSS 类不抽组件**——组件越抽象，移植 uniapp 时越要整个重写（`div`→`view` 的映射藏在组件里），CSS 抄过去便宜得多
@@ -425,6 +428,13 @@ codes/web/src/
   > 那一周已有同样的课就跳过并告诉你跳了哪几周；② **学生级别 N1~N5** 决定建档送的课时
   > （60/55/51/51/48，改级别不补课时）；③ 班级 / 学生列表**一页 5 个**，页码进 URL。
   > ⚠️ `students` 加了 `level` 列，**生产要先跑 `migrate_add_student_level.py` 再重启**。
+- [x] **试运行反馈第一批**（2026-12-09，405 个测试全绿）
+  > ① **老师也能排课，但要管理员批准**：`POST /lessons/request` 只写一条
+  > `type='lesson_create'` 的待审批申请（`target_id=0` 哨兵），管理员通过才建课；
+  > 老师只能给自己排、理由必填、同一时段不能有两条 pending。管理员排课仍免审批。
+  > ② **学生上课记录导出**：`GET /students/{id}/lessons/export`，xlsx 含日期 / 星期 /
+  > 时间 / 课时 / 班级 / 班型 / 老师 / 出勤 / 上课内容；只含已完成课程，请假缺勤也列。
+  > ③ 学生到课证明（签名等）只写方案，见 `docs/试运行反馈.md` F3。**无表结构变更。**
 - [ ] **下一步**：Phase 6 微信小程序
 
 ---

@@ -278,13 +278,18 @@ def get_active_teacher_or_400(session: Session, teacher_id: int) -> User:
     return user
 
 
-def _prepare_scheduling(session: Session, payload):
-    """排课的公共校验 —— 单节排课和连排共用，**连排只跑一次**。
+def prepare_scheduling(
+    session: Session, *, class_id: int, teacher_id: int, hours: float
+) -> tuple[Class, User, float]:
+    """排课公共校验（单节 / 连排 / 老师申请审批通过时共用）。
 
-    返回 `(klass, teacher, hours)`：五周用的是同一个班、同一个老师、同一个时长，
-    所以校验没必要跑五遍；跑五遍还会给出五条一模一样的错误。
+    返回 `(klass, teacher, hours)`，其中 hours 已由 `normalize_hours()` 舍到两位。
+
+    ★ 老师申请排课时要在**提交**和**管理员通过**两个时刻各跑一次：
+      提交时给老师即时反馈；通过时班级可能已停用、小班人数可能已经不够，
+      那时不能再建课（400，申请仍挂 pending，管理员去驳回）。
     """
-    klass = get_class_or_404(session, payload.class_id)
+    klass = get_class_or_404(session, class_id)
     if not klass.is_active:
         raise HTTPException(
             status_code=_BAD_REQUEST, detail="该班级已停用，不能排课"
@@ -305,31 +310,70 @@ def _prepare_scheduling(session: Session, payload):
                 ),
             )
 
-    assert_hours_valid(payload.hours)
-    teacher = get_active_teacher_or_400(session, payload.teacher_id)
-    return klass, teacher, normalize_hours(payload.hours)
+    assert_hours_valid(hours)
+    teacher = get_active_teacher_or_400(session, teacher_id)
+    return klass, teacher, normalize_hours(hours)
 
 
-def create_lesson(session: Session, payload, actor: User) -> Lesson:
-    """排课。
+def _prepare_scheduling(session: Session, payload):
+    """`prepare_scheduling` 的 payload 版本 —— 连排的校验只跑一次。
 
-    ★ `rate` **由服务端从班级快照**，payload 里根本没有这个字段 ——
+    五周用的是同一个班、同一个老师、同一个时长；跑五遍还会给出五条一样的错误。
+    """
+    return prepare_scheduling(
+        session,
+        class_id=payload.class_id,
+        teacher_id=payload.teacher_id,
+        hours=payload.hours,
+    )
+
+
+def create_lesson_from_request(
+    session: Session,
+    *,
+    class_id: int,
+    teacher_id: int,
+    lesson_date: Date,
+    start_time,
+    hours: float,
+    note: str,
+    created_by: int | None,
+) -> Lesson:
+    """排课的唯一建行入口 —— 管理员直接排、老师申请审批通过，都走这里。
+
+    ★ `rate` **由服务端从班级快照**，参数里根本没有这个字段 ——
       让客户端传费率等于任何人都能给自己开 999 元/时，工资表当场失真。
     """
-    klass, teacher, hours = _prepare_scheduling(session, payload)
+    klass, teacher, normalized_hours = prepare_scheduling(
+        session, class_id=class_id, teacher_id=teacher_id, hours=hours
+    )
 
     lesson = Lesson(
         class_id=klass.id,
         teacher_id=teacher.id,
-        lesson_date=payload.date,
-        start_time=payload.start_time,
-        hours=hours,  # 分钟 → 课时，保留两位
+        lesson_date=lesson_date,
+        start_time=start_time,
+        hours=normalized_hours,  # 分钟 → 课时，保留两位
         rate=klass.rate,  # ★ 快照：以后改班级费率不影响这节课
-        note=(payload.note or "").strip(),
-        created_by=actor.id,
+        note=(note or "").strip(),
+        created_by=created_by,
     )
     session.add(lesson)
     return lesson
+
+
+def create_lesson(session: Session, payload, actor: User) -> Lesson:
+    """管理员直接排课（免审批）。"""
+    return create_lesson_from_request(
+        session,
+        class_id=payload.class_id,
+        teacher_id=payload.teacher_id,
+        lesson_date=payload.date,
+        start_time=payload.start_time,
+        hours=payload.hours,
+        note=payload.note,
+        created_by=actor.id,
+    )
 
 
 # 连排最多几周。52 = 一年，再长就该走别的安排了（也防手滑填个 9999）。

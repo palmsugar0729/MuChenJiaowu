@@ -10,7 +10,7 @@
  *     `consume` 一律 400：消耗只能由「完成上课」产生
  */
 
-import { buildQuery, request } from './client'
+import { buildQuery, request, requestBlob } from './client'
 
 /**
  * 学生列表。每行都带 `remaining_hours`（后端一次查完，没有 N+1）。
@@ -47,6 +47,18 @@ export function deactivateStudent(id) {
 /** 课时流水明细（倒序）+ 当前余额。 */
 export function getStudentHours(id) {
   return request(`/students/${id}/hours`)
+}
+
+/**
+ * 导出某个学生的上课记录（.xlsx）→ `{ blob, filename }`，落盘见 `utils/download.js`。
+ *
+ * 只含**已完成**的课；请假 / 缺勤也列出来并标明状态。
+ * 没有记录时后端 400（不会给一张空表）。
+ *
+ * @returns {Promise<{ blob: Blob, filename: string }>}
+ */
+export function exportStudentLessons(id) {
+  return requestBlob(`/students/${id}/lessons/export`)
 }
 
 /**

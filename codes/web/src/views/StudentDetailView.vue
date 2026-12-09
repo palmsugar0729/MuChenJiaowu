@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   addStudentHours,
   deactivateStudent,
+  exportStudentLessons,
   getStudent,
   updateStudent,
 } from '@/api/students'
@@ -13,6 +14,7 @@ import TabBar from '@/components/TabBar.vue'
 import { confirmAction } from '@/composables/confirm'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/date'
+import { saveBlob } from '@/utils/download'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -25,6 +27,8 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
+/** 导出上课记录中 —— 只锁那个按钮 */
+const downloadingRecords = ref(false)
 
 /** 记账面板。默认「充值」—— 那是 99% 的用法，调整是纠错才用的。 */
 const charging = ref(false)
@@ -128,6 +132,27 @@ async function toggleActive() {
     notice.value = turningOff ? '已停用' : '已启用'
   } catch (e) {
     error.value = e.message
+  }
+}
+
+/**
+ * 导出上课记录（.xlsx）。
+ *
+ * 只含**已完成**的课；请假 / 缺勤也列出来并标明状态。
+ * 没有记录时后端 400，把原话显示出来就行 —— 不生成空表。
+ */
+async function downloadRecords() {
+  error.value = ''
+  notice.value = ''
+  downloadingRecords.value = true
+  try {
+    const { blob, filename } = await exportStudentLessons(studentId)
+    saveBlob(blob, filename || `${detail.value.name}_上课记录.xlsx`)
+    notice.value = '上课记录已开始下载，请到「下载」里查看'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    downloadingRecords.value = false
   }
 }
 
@@ -290,6 +315,24 @@ function signed(amount) {
         -->
         <p class="hint">
           这三个数只做统计，不影响余额 —— 每节课扣不扣、扣多少，看那节课的班型和考勤。
+        </p>
+
+        <!-- 上课记录导出（2026-12-09 试运行反馈） -->
+        <p class="section">上课记录</p>
+
+        <div class="toolbar">
+          <button
+            class="btn btn--ghost"
+            type="button"
+            :disabled="downloadingRecords"
+            @click="downloadRecords"
+          >
+            {{ downloadingRecords ? '正在导出…' : '导出上课记录（Excel）' }}
+          </button>
+        </div>
+        <p class="hint">
+          导出这个学生所有已上完的课：日期、星期、开始时间、课时、班级、班型、
+          任课老师、出勤、上课内容。请假 / 缺勤也会列出来并标明状态。
         </p>
 
         <!-- 课时流水 -->

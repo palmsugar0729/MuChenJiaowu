@@ -7,12 +7,14 @@
    真删了历史流水就成了孤儿，余额再也追溯不回去。
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlmodel import Session
 
 from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
+from app.core.files import XLSX_MEDIA_TYPE, content_disposition
 from app.db import get_session
+from app.exporters import student_excel
 from app.models import HourTransaction, Student, TxnType, User, utcnow
 from app.schemas import (
     AttendanceStats,
@@ -27,6 +29,7 @@ from app.schemas import (
     StudentUpdate,
 )
 from app.services import students as student_service
+from app.services import student_records as student_record_service
 
 router = APIRouter(prefix="/students", tags=["学生"])
 _BAD_REQUEST = status.HTTP_400_BAD_REQUEST
@@ -257,6 +260,48 @@ def get_student_hours(
     return StudentHoursRead(
         remaining_hours=student_service.get_balance(session, student_id),
         transactions=student_service.list_transactions(session, student_id),
+    )
+
+
+@router.get(
+    "/{student_id}/lessons/export",
+    summary="导出学生上课记录（.xlsx）",
+    response_class=Response,
+    responses={200: {"content": {XLSX_MEDIA_TYPE: {}}}},
+)
+def export_student_lessons(
+    student_id: int,
+    _actor: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    """导出某个学生的**已完成课程**出勤记录。
+
+    列：日期 / 星期 / 开始时间 / 课时 / 班级 / 班型 / 任课老师 / 出勤 / 上课内容。
+    请假、缺勤也照样列出并标明状态（那也是一条真实考勤记录）。
+    已取消、还没上的课不算 —— 那节课没发生。
+
+    ⚠️ 学生停用了也照样导：历史记录是欠着的，跟工资表里「停用的老师仍能导」同理。
+    ⚠️ 没有任何记录 → 400（跟工资表空月份一致），不生成空表。
+    """
+    student = student_service.get_student_or_404(session, student_id)
+    rows = student_record_service.lesson_records(session, student_id)
+    if not rows:
+        raise HTTPException(
+            status_code=_BAD_REQUEST,
+            detail="这个学生还没有已完成的上课记录，无法导出",
+        )
+
+    content = student_excel.build_bytes(
+        student_name=student.name, level=student.level, rows=rows
+    )
+    filename = f"{student_excel.safe_filename(student.name)}_上课记录.xlsx"
+
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": content_disposition(filename, "student_lessons.xlsx")
+        },
     )
 
 

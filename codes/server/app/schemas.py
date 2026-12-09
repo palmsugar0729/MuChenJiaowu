@@ -348,6 +348,11 @@ class ApprovalRead(SQLModel):
     new_date: Date
     new_start_time: time
     reason: str
+    # ★ 只有 `type='lesson_create'` 才有值：
+    #   `hours` 是申请的课时数，`note` 是排课备注。
+    #   改期申请没有这两个字段，保持 None / ""（前端按 type 分支显示）。
+    hours: float | None = None
+    note: str = ""
 
     # ── 课程「现在」的样子 ──
     class_id: int | None = None
@@ -429,6 +434,26 @@ class LessonCreate(SQLModel):
     start_time: time
     hours: float = 1.0
     note: str = ""
+
+
+class LessonRequestCreate(SQLModel):
+    """老师申请排课（用户 2026-12-09 试运行反馈）。
+
+    ★ **没有 `teacher_id`**：老师只能给自己排课，服务端强制用当前登录账号。
+      要给别的老师排课，由管理员直接排（免审批）。
+
+    提交后**不建课**，只写一条 `type='lesson_create'` 的待审批记录；
+    管理员通过的那一刻才真正建课。所以这里也没有 `rate`。
+
+    `reason`（申请理由）**必填** —— 它是管理员审批时唯一能看的依据。
+    """
+
+    class_id: int
+    date: Date
+    start_time: time
+    hours: float = 1.0
+    note: str = ""
+    reason: str
 
 
 class LessonUpdate(SQLModel):

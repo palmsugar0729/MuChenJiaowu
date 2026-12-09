@@ -69,6 +69,21 @@ export function createRecurringLessons(payload) {
   return request('/lessons/recurring', { method: 'POST', body: payload })
 }
 
+/**
+ * ★ 老师申请排课（2026-12-09 试运行反馈）。
+ *
+ * ★ **不建课**：只写一条 `type='lesson_create'` 的待审批申请，
+ *   管理员通过的那一刻才真正出现在课表上。
+ * ★ **没有 `teacher_id`**：后端强制用当前登录老师，只能给自己排。
+ * ⚠️ `reason` 必填；同一班 + 同一天 + 同一开始时间已有待审批申请时是 400。
+ * ⚠️ 管理员调是 403 —— 他自己排课直接走 `createLesson`。
+ *
+ * @returns {Promise<object>} 审批记录（含 class_name / new_date / new_start_time / hours / reason）
+ */
+export function requestLesson(payload) {
+  return request('/lessons/request', { method: 'POST', body: payload })
+}
+
 /** 改课（管理员）。**只有「已排课」的课能改**，改不了班级和费率。 */
 export function updateLesson(id, patch) {
   return request(`/lessons/${id}`, { method: 'PATCH', body: patch })

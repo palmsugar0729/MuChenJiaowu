@@ -270,17 +270,21 @@ class HourTransaction(SQLModel, table=True):
 
 
 class Approval(SQLModel, table=True):
-    """改期审批。刻意保持轻——一个待办列表 + 通过/驳回两个按钮。
+    """审批。刻意保持轻——一个待办列表 + 通过/驳回两个按钮。
 
     价值是让管理员知情、能担责任，不是真的要卡流程。
+
+    目前两种类型（`type`）：
+    - `lesson_reschedule`：老师申请改期，`target_id` = 已存在的课程 id
+    - `lesson_create`：老师申请排课，**`target_id` = 0**（还没有课；lesson rowid 从 1 起）
     """
 
     __tablename__ = "approvals"
     __table_args__ = (enum_check("status", ApprovalStatus, name="ck_approvals_status"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    type: str = Field(default="lesson_reschedule", description="目前只有改期")
-    target_id: int = Field(description="lessons.id")
+    type: str = Field(default="lesson_reschedule", description="lesson_reschedule / lesson_create")
+    target_id: int = Field(description="lessons.id；lesson_create 时是 0（还没有课）")
     payload: str = Field(description="JSON：新日期/时间/原因")
     status: ApprovalStatus = Field(default=ApprovalStatus.pending, index=True)
     requested_by: int = Field(foreign_key="users.id")

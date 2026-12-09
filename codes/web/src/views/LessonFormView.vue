@@ -1,6 +1,11 @@
 <script setup>
 /**
- * 排课 / 改课（管理员）。新建和编辑复用同一个组件，靠 route.params.id 区分。
+ * 排课 / 改课（管理员）+ 申请排课（老师）。
+ * 新建和编辑复用同一个组件，靠 route.params.id 区分。
+ *
+ * ★ 2026-12-09 试运行反馈：老师也能排课，但**不能立刻生效** ——
+ *   老师提交的是「排课申请」，只写一条待审批记录；管理员通过后才建课。
+ *   老师只能给自己排（后端强制），所以这一侧不显示老师下拉。
  *
  * ⚠️ **没有费率输入框**：费率由后端在排课时从 `classes.rate` 快照一份。
  *    让界面能填费率，等于谁都能给自己开 999 元/时。
@@ -11,10 +16,16 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { listUsers } from '@/api/admin'
 import { listClasses } from '@/api/classes'
-import { createLesson, createRecurringLessons, getLesson, updateLesson } from '@/api/lessons'
+import {
+  createLesson,
+  createRecurringLessons,
+  getLesson,
+  requestLesson,
+  updateLesson,
+} from '@/api/lessons'
 import AppHeader from '@/components/AppHeader.vue'
 import { useAuthStore } from '@/stores/auth'
-import { formatTime, shiftDays, todayISO } from '@/utils/date'
+import { formatDate, formatTime, shiftDays, todayISO } from '@/utils/date'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -22,6 +33,8 @@ const router = useRouter()
 
 const lessonId = route.params.id ? Number(route.params.id) : null
 const isEdit = computed(() => lessonId !== null)
+/** 老师提交的是排课申请；管理员直接排课。 */
+const isTeacher = computed(() => !auth.isAdmin)
 
 const form = ref({
   class_id: '',
@@ -37,6 +50,8 @@ const form = ref({
   duration_h: 1,
   duration_m: 0,
   note: '',
+  /** 老师申请排课时必填（管理员不用） */
+  reason: '',
 })
 
 /** 时长换算出来的课时数（未舍入，只用于预览和校验；落库以后端为准） */
@@ -91,6 +106,9 @@ const weeks = ref(4)
 /** 连排结果（`{ created, skipped }`）。排完停在本页把结果说清楚，别默默跳走 */
 const result = ref(null)
 
+/** 老师提交排课申请后拿到的审批记录；有它就把表单按钮收起来，显示结果卡 */
+const requested = ref(null)
+
 /** `11-28` 这种短日期，结果里列出来用 */
 function shortDate(iso) {
   return String(iso).slice(5)
@@ -131,8 +149,20 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    // 改课仍然只给管理员：老师要调时间走课程详情页的「申请改期」
+    if (isEdit.value && isTeacher.value) {
+      error.value = '只有管理员能改课。要调整时间请到课程详情页「申请改期」。'
+      return
+    }
+
     classes.value = await listClasses(true) // 只列还在用的班
-    teachers.value = (await listUsers()).filter((u) => u.is_active)
+
+    if (isTeacher.value) {
+      // 老师只能给自己排课（后端也会强制），不拉账号列表 —— /admin/users 老师调是 403
+      form.value.teacher_id = auth.user.id
+    } else {
+      teachers.value = (await listUsers()).filter((u) => u.is_active)
+    }
 
     if (isEdit.value) {
       const lesson = await getLesson(lessonId)
@@ -152,6 +182,7 @@ async function load() {
         duration_h: Math.floor(totalMinutes / 60),
         duration_m: totalMinutes % 60,
         note: lesson.note,
+        reason: '',
       }
     }
   } catch (e) {
@@ -164,6 +195,9 @@ async function load() {
 onMounted(load)
 
 async function submit() {
+  // ★ 先清旧错误再校验 —— 否则上一次的提示会留在屏幕上报一个不相干的问题
+  error.value = ''
+
   if (!isEdit.value && !form.value.class_id) {
     error.value = '请选择班级'
     return
@@ -183,6 +217,10 @@ async function submit() {
   }
   if (!hours.value) {
     error.value = '上课时长要大于 0'
+    return
+  }
+  if (isTeacher.value && !form.value.reason.trim()) {
+    error.value = '请填写排课理由（管理员审批时就看它）'
     return
   }
   if (repeat.value && !isEdit.value) {
@@ -206,6 +244,20 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
+    // ★ 老师：只提交申请，不建课。等管理员通过才出现在课表上。
+    if (isTeacher.value) {
+      requested.value = await requestLesson({
+        class_id: Number(form.value.class_id),
+        date: form.value.date,
+        start_time: `${form.value.start_time}:00`,
+        hours: hours.value,
+        note: form.value.note,
+        reason: form.value.reason.trim(),
+      })
+      busy.value = false
+      return
+    }
+
     if (isEdit.value) {
       const saved = await updateLesson(lessonId, common)
       router.replace({
@@ -249,17 +301,32 @@ function goToResult() {
 function resetResult() {
   result.value = null
 }
+
+/** 老师提交申请后：去「我的」页看全部申请状态 */
+function goMyApprovals() {
+  router.push({ name: 'me-approval-list' })
+}
+
+/** 接着申请下一节：清掉结果卡，表单内容留着改 */
+function resetRequested() {
+  requested.value = null
+}
 </script>
 
 <template>
   <div class="page page--top">
     <div class="page__inner">
-      <AppHeader :title="isEdit ? '改课' : '排课'" to="/lessons" />
+      <AppHeader
+        :title="isEdit ? '改课' : isTeacher ? '申请排课' : '排课'"
+        to="/lessons"
+      />
 
       <p v-if="error" class="alert">{{ error }}</p>
       <p v-if="loading" class="hint">加载中…</p>
 
-      <p v-else-if="!auth.isAdmin" class="empty">只有管理员能排课</p>
+      <p v-else-if="isEdit && isTeacher" class="empty">
+        只有管理员能改课。要调整时间请到课程详情页「申请改期」。
+      </p>
 
       <p v-else-if="loadedLesson && loadedLesson.status !== 'scheduled'" class="empty">
         只有「已排课」的课程能修改。
@@ -293,7 +360,8 @@ function resetResult() {
             </p>
           </div>
 
-          <div class="field">
+          <!-- 管理员：选任课老师；老师：只能给自己排（后端强制，不给下拉） -->
+          <div v-if="!isTeacher" class="field">
             <label class="field__label" for="teacher">任课老师</label>
             <select id="teacher" v-model="form.teacher_id" class="field__select">
               <option value="">请选择</option>
@@ -301,6 +369,14 @@ function resetResult() {
                 {{ u.display_name }}
               </option>
             </select>
+          </div>
+
+          <div v-else class="field">
+            <span class="field__label">任课老师</span>
+            <p class="list__title">{{ auth.displayName }}</p>
+            <p class="field__hint">
+              老师申请排课只能排自己的课；要给别的老师排，请让管理员操作。
+            </p>
           </div>
 
           <div class="field">
@@ -360,8 +436,22 @@ function resetResult() {
             />
           </div>
 
-          <!-- ★ 连续排课（用户 2026-11-27 定）。编辑已有课程时不出 —— 改课只改这一节 -->
-          <template v-if="!isEdit">
+          <!-- 老师的排课申请必须写理由（管理员审批时就看它） -->
+          <div v-if="isTeacher" class="field">
+            <label class="field__label" for="request-reason">
+              申请理由（必填）
+            </label>
+            <textarea
+              id="request-reason"
+              v-model="form.reason"
+              class="field__input field__input--area"
+              rows="2"
+              placeholder="为什么排这节课？留个记录可以参考"
+            ></textarea>
+          </div>
+
+          <!-- ★ 连续排课（用户 2026-11-27 定）。老师申请只支持单节；编辑已有课程时也不出 -->
+          <template v-if="!isEdit && !isTeacher">
             <label class="checkbox">
               <input v-model="repeat" type="checkbox" />
               <span>连续排课（每周同一时间自动往下排）</span>
@@ -390,14 +480,33 @@ function resetResult() {
           </template>
 
           <button
-            v-if="!result"
+            v-if="!result && !requested"
             class="btn"
             type="button"
             :disabled="busy || (!isEdit && smallClassNotReady) || !hours"
             @click="submit"
           >
-            {{ isEdit ? '保存' : repeat ? '连续排课' : '排课' }}
+            {{ isEdit ? '保存' : isTeacher ? '提交排课申请' : repeat ? '连续排课' : '排课' }}
           </button>
+        </div>
+
+        <!-- 老师提交申请后：停在本页说清楚「还没建课」，给去「我的」看状态的入口 -->
+        <div v-if="requested" class="card">
+          <p class="notice">排课申请已提交，等管理员批准后才会出现在课表上。</p>
+          <p class="field__hint">
+            {{ requested.class_name }} ·
+            {{ formatDate(requested.new_date) }} {{ formatTime(requested.new_start_time) }} ·
+            {{ requested.hours }} 课时
+          </p>
+
+          <div class="toolbar">
+            <button class="btn" type="button" @click="goMyApprovals">
+              查看我的申请
+            </button>
+            <button class="btn btn--ghost" type="button" @click="resetRequested">
+              再申请一节
+            </button>
+          </div>
         </div>
 
         <!-- 连排结果：排了哪几周、哪几周因为已有同样的课被跳过 -->
@@ -419,8 +528,13 @@ function resetResult() {
           </div>
         </div>
 
-        <p v-if="!result" class="hint">
-          排课只是安排，<strong>不扣课时</strong>。上完课在详情页点「完成上课」才扣。
+        <p v-if="!result && !requested" class="hint">
+          <template v-if="isTeacher">
+            提交后要等管理员批准才会出现在课表上；批准前不占课表，也<strong>不扣课时</strong>。
+          </template>
+          <template v-else>
+            排课只是安排，<strong>不扣课时</strong>。上完课在详情页点「完成上课」才扣。
+          </template>
         </p>
       </template>
     </div>

@@ -2,9 +2,10 @@
 /**
  * 待审批（管理员）。
  *
- * 老师提了改期申请之后，管理员在这里看到待办 → 通过 / 驳回。
- * 通过**会真的把课的时间改掉**（那节课在旧日期上就没了）；驳回则什么都不动，
- * 只在申请上记一笔理由。
+ * 两种申请都在这儿：
+ *   - 改期（`lesson_reschedule`）：通过后**真的把课的时间改掉**
+ *   - 排课（`lesson_create`）：通过后**真的建一节新课**
+ * 驳回则什么都不动，只在申请上记一笔理由。
  *
  * ⚠️ **只做 pending 一档**，不做「已处理」tab —— 设计文档原话是「刻意保持轻」。
  *    历史留痕在库里和每节课的详情页上（`lesson.approval`），够查。
@@ -57,13 +58,23 @@ onMounted(load)
 /** 待办数，页头那句副标题用 */
 const countText = computed(() => `共 ${rows.value.length} 条`)
 
+/** 排课申请（还没有真实的课）跟改期申请的展示 / 确认话术不一样。 */
+function isCreate(row) {
+  return row.type === 'lesson_create'
+}
+
 async function approve(row) {
-  // 改期是**真的改课**，而且改完旧日期上就没了 —— 值得一次确认。
+  const create = isCreate(row)
+
+  // 两种都会真的改数据：改期改旧课、排课建新课 —— 都值得一次确认。
   const ok = await confirmAction({
-    title: '通过改期申请',
-    message:
-      `确认把这节课改到 ${formatDate(row.new_date)} ${formatTime(row.new_start_time)} 吗？\n\n` +
-      `${row.class_name} · ${row.teacher_name}`,
+    title: create ? '通过排课申请' : '通过改期申请',
+    message: create
+      ? `确认批准并创建这节课吗？\n\n` +
+        `${row.class_name} · ${row.teacher_name}\n` +
+        `${formatDate(row.new_date)} ${formatTime(row.new_start_time)} · ${row.hours} 课时`
+      : `确认把这节课改到 ${formatDate(row.new_date)} ${formatTime(row.new_start_time)} 吗？\n\n` +
+        `${row.class_name} · ${row.teacher_name}`,
     confirmText: '通过',
   })
   if (!ok) return
@@ -73,11 +84,14 @@ async function approve(row) {
   busyId.value = row.id
   try {
     await approveApproval(row.id)
-    notice.value = `已通过：${row.class_name} 改到 ${formatDate(row.new_date)}`
+    notice.value = create
+      ? `已通过并创建：${row.class_name} ${formatDate(row.new_date)}`
+      : `已通过：${row.class_name} 改到 ${formatDate(row.new_date)}`
     await load()
   } catch (e) {
     // ★ 「申请挂着的期间课被完成了」会走到这里（409）。**不要**在这里
     //   自动驳回或重试 —— 那节课到底该不该改，只有人知道。
+    //   排课申请通过时若班级停用 / 小班人数不够，也会 400 停在这。
     error.value = e.message
   } finally {
     busyId.value = null
@@ -120,20 +134,38 @@ async function confirmReject(row) {
 
       <p v-if="loading" class="empty">加载中…</p>
 
-      <p v-else-if="!rows.length" class="empty">没有待审批的改期申请</p>
+      <p v-else-if="!rows.length" class="empty">没有待审批的申请</p>
 
       <template v-else>
-        <p class="hint">{{ countText }} —— 通过会把课程真的改到新时间。</p>
+        <p class="hint">
+          {{ countText }} —— 通过会真的落地：改期改时间，排课会创建一节新课。
+        </p>
 
         <div class="list">
           <div v-for="row in rows" :key="row.id" class="list__item">
-            <p class="list__title">{{ row.class_name }} · {{ row.teacher_name }}</p>
+            <div class="row">
+              <p class="list__title">{{ row.class_name }} · {{ row.teacher_name }}</p>
+              <span class="tag">{{ isCreate(row) ? '排课' : '改期' }}</span>
+            </div>
 
-            <!-- ★ 管理员要能对比「现在的」和「申请的」，所以两行都写全 -->
-            <p class="list__meta">
+            <!-- 排课：还没有「现在」可以对比，只列申请排到什么时候 -->
+            <p v-if="isCreate(row)" class="list__meta">
+              <strong>
+                申请排课 {{ formatDate(row.new_date) }}
+                {{ formatTime(row.new_start_time) }}
+              </strong>
+              · {{ row.hours }} 课时
+            </p>
+
+            <!-- 改期：管理员要能对比「现在的」和「申请的」，所以两行都写全 -->
+            <p v-else class="list__meta">
               现在 {{ formatDate(row.lesson_date) }} {{ formatTime(row.lesson_start_time) }}
               <span class="arrow">→</span>
               <strong>申请改为 {{ formatDate(row.new_date) }} {{ formatTime(row.new_start_time) }}</strong>
+            </p>
+
+            <p v-if="isCreate(row) && row.note" class="list__meta">
+              排课备注：{{ row.note }}
             </p>
 
             <!-- 复用 base.css 的 `.lesson__content`：同一个视觉角色

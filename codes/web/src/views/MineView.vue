@@ -119,7 +119,7 @@ function logout() {
         <p class="mine__meta">{{ auth.user?.phone }} · {{ roleLabel }}</p>
       </div>
 
-      <!-- 老师的「我的改期申请」入口（2026-10-29 加的）。
+      <!-- 老师的「我的申请」入口（2026-10-29 加的，2026-12-09 起也包含排课申请）。
            管理员不显示：他提不了申请（后端 `require_role(teacher)`），
            点进去只会看到一张空页；他要看的待办在课程页顶部横幅上。 -->
       <button
@@ -129,11 +129,11 @@ function logout() {
         @click="router.push({ name: 'me-approval-list' })"
       >
         <div class="row">
-          <strong>我的改期申请</strong>
+          <strong>我的申请</strong>
           <span class="list__meta">查看 ›</span>
         </div>
         <p class="list__meta list__meta--quiet">
-          提交过、撤回过的申请都在这里，课程详情页只显示最近一条
+          排课申请和改期申请都在这里，课程详情页只显示最近一条
         </p>
       </button>
 

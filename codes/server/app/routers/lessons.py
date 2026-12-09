@@ -5,6 +5,7 @@
 | 操作 | 谁能做 |
 |---|---|
 | 排课 / 改课 / 取消 / 删除 | 管理员（已含超管） |
+| **申请排课** | 老师；只写一条待审批申请，管理员通过才建课 |
 | 看课程、**完成上课**、提交考勤 | 登录即可，但**老师只能碰自己的课** |
 
 老师的正常流程是「看今天自己的课 → 勾谁出勤谁请假 → 点一次完成」，
@@ -22,11 +23,13 @@ from app.core.deps import get_current_user, require_admin, require_role
 from app.db import get_session
 from app.models import Lesson, Role, User
 from app.schemas import (
+    ApprovalRead,
     AttendanceSubmit,
     CompleteRequest,
     LessonCreate,
     LessonDetailRead,
     LessonRead,
+    LessonRequestCreate,
     LessonStudentRead,
     LessonUpdate,
     RecurringLessonCreate,
@@ -191,6 +194,36 @@ def create_recurring_lessons(
             session.refresh(lesson)
             rows.append(_to_lesson_read(lesson, class_name, teacher_name, class_type))
     return RecurringLessonsRead(created=rows, skipped=skipped)
+
+
+@router.post(
+    "/request",
+    response_model=ApprovalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="★ 老师申请排课（需管理员批准）",
+)
+def request_lesson(
+    payload: LessonRequestCreate,
+    actor: User = Depends(require_role(Role.teacher)),
+    session: Session = Depends(get_session),
+) -> ApprovalRead:
+    """老师申请排一节课 —— **当场不建课，只写一条待审批申请**。
+
+    ★ 管理员在「待审批」里通过的那一刻才真正建课（走
+      `POST /approvals/{id}/approve`）；驳回 / 撤回都不建。
+
+    ★ 老师只能排**自己的**课：schema 里没有 `teacher_id`，服务端强制用当前账号。
+      要给别的老师排课，由管理员走 `POST /lessons`（免审批、直接生效）。
+
+    `reason`（申请理由）**必填**。提交时先跑一遍排课校验（班级启用 /
+    小班满 3 人 / 时长合法 / 老师启用）；通过时还会再校验一次，期间情况变了会 400。
+
+    ⚠️ 管理员调这里是 **403**：他自己排课直接走 `POST /lessons`。
+    ⚠️ 静态路径 `/request` 必须写在 `/{lesson_id}` 之前，否则会被当成 id 解析。
+    """
+    approval = approval_service.create_lesson_request(session, payload, actor)
+    session.commit()
+    return approval_service.get_read(session, approval.id)
 
 
 # ── 详情 / 改 / 删 ─────────────────────────────────

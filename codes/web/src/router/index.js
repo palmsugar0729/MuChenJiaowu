@@ -22,7 +22,7 @@ const routes = [
     name: 'me',
     component: () => import('@/views/MineView.vue'),
   },
-  // 我的改期申请（老师）。★ 名字以 `me` 开头 → TabBar 点亮「我的」。
+  // 我的申请（老师）：排课 + 改期。★ 名字以 `me` 开头 → TabBar 点亮「我的」。
   // ⚠️ 别叫 `mine-approval-list`：`mine` 跟 tab 名 `me` 不是前缀关系，
   //    会**五个 tab 全灭**（TabBar.isActive 是 startsWith 匹配）。
   // 路径挂 /me 下，跟「我的」这个入口在一起。

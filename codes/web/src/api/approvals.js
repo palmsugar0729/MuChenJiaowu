@@ -13,10 +13,10 @@
 import { buildQuery, request } from './client'
 
 /**
- * 我提过的**全部**改期申请（任何状态），新的在前。
+ * 我提过的**全部**申请（排课 + 改期，任何状态），新的在前。
  *
  * 后端 `GET /approvals/my`。老师只能看到自己的；管理员拿到空列表（他不提申请）。
- * 课程详情页只带最近一条，提交过两次之后前一条就看不见了 —— 这里是给它的去处。
+ * 课程详情页只带最近一条改期申请，提交过两次之后前一条就看不见了 —— 这里是给它的去处。
  */
 export function listMyApprovals() {
   return request('/approvals/my')
@@ -37,16 +37,19 @@ export function withdrawApproval(id) {
 }
 
 /**
- * 通过（管理员）→ **课程的时间真的改了**，并记下是谁批的。
+ * 通过（管理员）→ **真的落地**：
+ *   - `lesson_create`：新建一节课
+ *   - `lesson_reschedule`：课程时间改到新时间
+ * 并记下是谁批的。
  *
- * ⚠️ 审批挂着的期间课可能已被完成或取消，那种情况返回 **409**
- *    （后端刻意不静默改一节已扣过课时的课）。
+ * ⚠️ 改期申请挂着的期间课可能已被完成或取消，那种情况返回 **409**；
+ *    排课申请通过时如果班级停用了 / 小班人数不够，返回 **400**，申请仍挂 pending。
  */
 export function approveApproval(id) {
   return request(`/approvals/${id}/approve`, { method: 'POST' })
 }
 
-/** 驳回（管理员）。`reason` **选填** —— 不传就是不解释。课的时间一动不动。 */
+/** 驳回（管理员）。`reason` **选填** —— 不传就是不解释。排课 / 改期都不会落地。 */
 export function rejectApproval(id, reason) {
   const body = reason === undefined || reason === '' ? {} : { reason }
   return request(`/approvals/${id}/reject`, { method: 'POST', body })

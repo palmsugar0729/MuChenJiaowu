@@ -52,7 +52,7 @@ async function load() {
   }
 }
 
-/** 管理员待办角标：还有几条改期申请没人处理。老师恒为 0（他也不该看见）。 */
+/** 管理员待办角标：还有几条申请（排课 / 改期）没人处理。老师恒为 0（他也不该看见）。 */
 const pendingCount = ref(0)
 
 async function loadPending() {
@@ -140,12 +140,11 @@ function addLesson() {
       <AppHeader title="课程" :back="false">
         <template #actions>
           <button
-            v-if="auth.isAdmin"
             class="btn btn--sm btn--ghost"
             type="button"
             @click="addLesson"
           >
-            排课
+            {{ auth.isAdmin ? '排课' : '申请排课' }}
           </button>
         </template>
       </AppHeader>
@@ -159,7 +158,7 @@ function addLesson() {
         type="button"
         @click="openApprovals"
       >
-        ⚠ 有 {{ pendingCount }} 条改期申请待处理 ›
+        ⚠ 有 {{ pendingCount }} 条申请待处理 ›
       </button>
 
       <p v-if="error" class="alert">{{ error }}</p>

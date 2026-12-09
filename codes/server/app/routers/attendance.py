@@ -15,12 +15,11 @@
    （那条是路由声明顺序导致的）。**将来若要加 `/attendance/{id}`，动态段必须写在静态段后面。**
 """
 
-from urllib.parse import quote
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlmodel import Session
 
 from app.core.deps import get_current_user, require_admin
+from app.core.files import XLSX_MEDIA_TYPE, content_disposition
 from app.db import get_session
 from app.exporters import salary_excel
 from app.models import Role, User
@@ -34,22 +33,8 @@ from app.services import payroll as payroll_service
 
 router = APIRouter(prefix="/attendance", tags=["计薪统计"])
 
-XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
 _BAD_REQUEST = status.HTTP_400_BAD_REQUEST
 _NOT_FOUND = status.HTTP_404_NOT_FOUND
-
-
-def _content_disposition(filename: str) -> str:
-    """中文文件名必须走 RFC 5987。
-
-    `filename=` 那份是给老客户端的 ASCII 兜底（中文会被吃掉），
-    `filename*=UTF-8''…` 那份才是现代浏览器实际用的 —— 下载下来就是「梁筱_工资结算表.xlsx」。
-    """
-    return (
-        "attachment; filename=\"salary.xlsx\"; "
-        f"filename*=UTF-8''{quote(filename, safe='')}"
-    )
 
 
 def _get_user_or_404(session: Session, user_id: int) -> User:
@@ -190,5 +175,5 @@ def export_payroll(
     return Response(
         content=content,
         media_type=XLSX_MEDIA_TYPE,
-        headers={"Content-Disposition": _content_disposition(filename)},
+        headers={"Content-Disposition": content_disposition(filename, "salary.xlsx")},
     )

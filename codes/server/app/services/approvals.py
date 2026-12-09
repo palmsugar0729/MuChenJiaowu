@@ -1,12 +1,22 @@
-"""审批 —— 目前只有「老师申请改期」。
+"""审批 —— 目前有两种：老师「申请改期」和「申请排课」。
 
 原始需求（`docs/2026-09-17-需求讨论记录-课程管理系统.md:116`）：
 
 > 如果某节课既定时间有变化的话，可以修改时间，并提交管理员审批（任意一个管理员即可）。
 > 如果管理员自己修改就直接通过。虽然这个审批只是走个流程，但是好歹让管理员知情也能负担责任吧。
 
-所以**这里刻意做得很轻**：一条待办 + 通过 / 驳回两个按钮。管理员自己改期仍然走
-`PATCH /lessons/{id}`，直接生效、不产生待办 —— 审批只拦老师这一侧。
+2026-12-09 试运行反馈又加了一种：**老师排课也要管理员批**（见 `docs/试运行反馈.md` F1）。
+两条路的共同点是「老师提申请 → 管理员通过才生效」，所以共用这张表和这套
+读模型；区别只在通过时做什么：
+
+| type | target_id | 通过时做什么 |
+|---|---|---|
+| `lesson_reschedule` | 已存在的 `lessons.id` | 改那节课的日期 / 开始时间 |
+| `lesson_create` | **0**（哨兵，还没有课） | **新建一节课** |
+
+所以**这里刻意做得很轻**：一条待办 + 通过 / 驳回两个按钮。管理员自己改期 / 排课
+仍然走 `PATCH /lessons/{id}` 和 `POST /lessons`，直接生效、不产生待办 ——
+审批只拦老师这一侧。
 
 ⚠️ 与别的 service 相同的约定：**这里不 commit**。`approve()` 要同时改
    `lessons` 和 `approvals` 两张表，正因为不 commit，它们天然在同一个事务里 ——
@@ -16,9 +26,12 @@
    - 读模型一律 `outerjoin`，课被删了也要能出行（对 None 已兜底）
    - ★ 删课时必须手工清掉审批行 —— 见 `services/lessons.delete_lesson()`，
      SQLite 会复用被删掉的 rowid，悬空的审批可能挂到一节毫不相干的新课上
+   - `lesson_create` 用 `target_id = 0`：lesson 的 rowid 从 1 开始，
+     0 永远不会撞上真实课程；它本来也不需要指向一节课，是「还没建」的申请
 """
 
 import json
+from dataclasses import dataclass
 from datetime import date as Date
 from datetime import time as Time
 
@@ -26,8 +39,17 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
-from app.models import Approval, ApprovalStatus, Class, Lesson, User, utcnow
+from app.models import (
+    Approval,
+    ApprovalStatus,
+    Class,
+    Lesson,
+    LessonStatus,
+    User,
+    utcnow,
+)
 from app.schemas import ApprovalRead
+from app.services import lessons as lesson_service
 from app.services.lessons import assert_scheduled
 
 _BAD_REQUEST = status.HTTP_400_BAD_REQUEST
@@ -38,8 +60,29 @@ _CONFLICT = status.HTTP_409_CONFLICT
 # 吞掉会让管理员对着一份「空的」申请点通过，课被改了却看不出改了什么。
 _INTERNAL = status.HTTP_500_INTERNAL_SERVER_ERROR
 
-# 目前只有这一种。做成常量而不是散在各处的字面量，将来加「销假」之类好找。
+# 目前两种。做成常量而不是散在各处的字面量，将来加「销假」之类好找。
 TYPE_RESCHEDULE = "lesson_reschedule"
+TYPE_CREATE_LESSON = "lesson_create"
+
+# `lesson_create` 还没有真实的课，用 0 当 target_id 哨兵。
+# ⚠️ SQLite 的 rowid 从 1 开始，0 不会撞上任何真实课程。
+CREATE_TARGET_ID = 0
+
+
+@dataclass(frozen=True)
+class LessonRequest:
+    """`lesson_create` 的 payload，摊平成类型化字段。"""
+
+    class_id: int
+    class_name: str
+    class_type: str
+    teacher_id: int
+    teacher_name: str
+    date: Date
+    start_time: Time
+    hours: float
+    note: str
+    reason: str
 
 
 # ── payload ★ 只由本模块写、只由本模块读 ─────────────
@@ -73,6 +116,52 @@ def parse_reschedule(payload: str) -> tuple[Date, Time, str]:
             Date.fromisoformat(data["date"]),
             Time.fromisoformat(data["start_time"]),
             str(data.get("reason") or ""),
+        )
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=_INTERNAL, detail="审批数据损坏，请联系管理员"
+        ) from exc
+
+
+def dump_lesson_request(request: LessonRequest) -> str:
+    """`lesson_create` 的 payload。
+
+    ★ 把 `class_name` / `teacher_name` **快照**进 payload：管理员在待办里看到的
+      永远是「申请时那个班、那个老师」，就算之后班级改了名也能看懂当时申请的是什么。
+      通过时仍然按 `class_id` 重新查库、重新校验，快照只用于显示。
+    """
+    return json.dumps(
+        {
+            "class_id": request.class_id,
+            "class_name": request.class_name,
+            "class_type": request.class_type,
+            "teacher_id": request.teacher_id,
+            "teacher_name": request.teacher_name,
+            "date": request.date.isoformat(),
+            "start_time": request.start_time.isoformat(),
+            "hours": request.hours,
+            "note": request.note,
+            "reason": request.reason,
+        },
+        ensure_ascii=False,
+    )
+
+
+def parse_lesson_request(payload: str) -> LessonRequest:
+    """`dump_lesson_request` 的逆操作。解析失败同样 **500 不吞**。"""
+    try:
+        data = json.loads(payload)
+        return LessonRequest(
+            class_id=int(data["class_id"]),
+            class_name=str(data.get("class_name") or ""),
+            class_type=str(data.get("class_type") or ""),
+            teacher_id=int(data["teacher_id"]),
+            teacher_name=str(data.get("teacher_name") or ""),
+            date=Date.fromisoformat(data["date"]),
+            start_time=Time.fromisoformat(data["start_time"]),
+            hours=float(data["hours"]),
+            note=str(data.get("note") or ""),
+            reason=str(data.get("reason") or ""),
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise HTTPException(
@@ -152,17 +241,153 @@ def create_reschedule(session: Session, lesson: Lesson, payload, actor: User) ->
     return approval
 
 
+def _find_exact_lesson(
+    session: Session,
+    *,
+    class_id: int,
+    teacher_id: int,
+    date: Date,
+    start_time: Time,
+) -> Lesson | None:
+    """「同班 + 同老师 + 同一天 + 同一开始时间」已经有一节没取消的课。
+
+    跟连排的跳过判据同一个口径（`create_recurring_lessons`）：
+    同一节课不能被排两遍，否则就是两份课时费。已取消的课不占这个时段。
+    """
+    return session.exec(
+        select(Lesson).where(
+            Lesson.class_id == class_id,
+            Lesson.teacher_id == teacher_id,
+            Lesson.lesson_date == date,
+            Lesson.start_time == start_time,
+            Lesson.status != LessonStatus.cancelled,
+        )
+    ).first()
+
+
+def _find_pending_create(
+    session: Session,
+    *,
+    requested_by: int,
+    class_id: int,
+    date: Date,
+    start_time: Time,
+) -> Approval | None:
+    """同一老师、同班、同一天、同一开始时间，已经有一条待审批的排课申请没有。
+
+    ⚠️ 必须拦：老师双击提交 / 网络重试会造出两条一模一样的 pending，
+       管理员要是都点了通过，就是两节重复课、两份课时费。
+       这里按 payload 里的字段比，不依赖 target_id（create 的 target_id 恒为 0）。
+    """
+    pending = session.exec(
+        select(Approval).where(
+            Approval.type == TYPE_CREATE_LESSON,
+            Approval.requested_by == requested_by,
+            Approval.status == ApprovalStatus.pending,
+        )
+    ).all()
+    for row in pending:
+        request = parse_lesson_request(row.payload)
+        if (
+            request.class_id == class_id
+            and request.date == date
+            and request.start_time == start_time
+        ):
+            return row
+    return None
+
+
+def create_lesson_request(session: Session, payload, actor: User) -> Approval:
+    """老师提一条排课申请。★ **不建课**，只写一条 pending。
+
+    老师只能给自己排 —— `teacher_id` 在 schema 里根本没有，这里直接取 `actor.id`。
+    要给别的老师排课，让管理员用 `POST /lessons`（免审批）。
+
+    ⚠️ 提交时就跑一遍排课校验（班级启用 / 小班满 3 人 / 时长合法 / 老师启用），
+       让老师当场知道这节排不了；管理员通过时**还会再校验一次** ——
+       申请挂着的期间班级可能停用了、学生可能退班了。
+    """
+    reason = (payload.reason or "").strip()
+    if not reason:
+        # 表单上必填是 422；这里是「填了一串空格」—— 接口不能指望前端。
+        raise HTTPException(status_code=_BAD_REQUEST, detail="请填写排课理由")
+
+    klass, teacher, hours = lesson_service.prepare_scheduling(
+        session,
+        class_id=payload.class_id,
+        teacher_id=actor.id,
+        hours=payload.hours,
+    )
+
+    if (
+        _find_exact_lesson(
+            session,
+            class_id=klass.id,
+            teacher_id=teacher.id,
+            date=payload.date,
+            start_time=payload.start_time,
+        )
+        is not None
+    ):
+        raise HTTPException(
+            status_code=_BAD_REQUEST,
+            detail="这个班这个时间已经有课了，不用重复申请",
+        )
+
+    if _find_pending_create(
+        session,
+        requested_by=actor.id,
+        class_id=klass.id,
+        date=payload.date,
+        start_time=payload.start_time,
+    ) is not None:
+        raise HTTPException(
+            status_code=_BAD_REQUEST,
+            detail="这节课已经有一条待审批的排课申请，请等管理员处理或先撤回",
+        )
+
+    request = LessonRequest(
+        class_id=klass.id,
+        class_name=klass.name,
+        class_type=klass.class_type,
+        teacher_id=teacher.id,
+        teacher_name=teacher.display_name,
+        date=payload.date,
+        start_time=payload.start_time,
+        hours=hours,  # 已经舍到两位，审批页显示的就是最终会落库的数
+        note=(payload.note or "").strip(),
+        reason=reason,
+    )
+    approval = Approval(
+        type=TYPE_CREATE_LESSON,
+        target_id=CREATE_TARGET_ID,
+        payload=dump_lesson_request(request),
+        status=ApprovalStatus.pending,
+        requested_by=actor.id,
+    )
+    session.add(approval)
+    return approval
+
+
 def approve(session: Session, approval: Approval, actor: User) -> Lesson:
-    """通过 → 把新课的时间落到课上，并留痕。
+    """通过 → 按类型落地，并留痕。
+
+    - `lesson_create`：**真的建一节课**（费率仍从班级快照）
+    - `lesson_reschedule`：把那节课的日期 / 开始时间改掉
+
+    两种都要 `assert_pending`；改期还要再做一次 `assert_scheduled`：
 
     ★ **这里是第二次 `assert_scheduled`**：审批挂着的这段时间里，
       这节课可能已经被完成（老师上完了）或取消（管理员取消了）。
       那种情况下再改它的日期，等于改一节已经扣过课时、工资表上已有记录的课。
       ⚠️ 「通过前课被完成 → 409」这条测试就是冲着这一行来的，别删。
 
-    `hours` / `rate` / `class_id` / `teacher_id` 一概不碰 —— payload 里就没有它们。
+    `hours` / `rate` / `class_id` / `teacher_id` 一概不碰 —— 改期 payload 里就没有它们。
     """
     assert_pending(approval)
+
+    if approval.type == TYPE_CREATE_LESSON:
+        return _approve_create(session, approval, actor)
 
     lesson = session.get(Lesson, approval.target_id)
     if lesson is None:
@@ -185,6 +410,53 @@ def approve(session: Session, approval: Approval, actor: User) -> Lesson:
     approval.reviewed_at = utcnow()
 
     session.add(lesson)
+    session.add(approval)
+    return lesson
+
+
+def _approve_create(session: Session, approval: Approval, actor: User) -> Lesson:
+    """通过排课申请 → 真正建课。
+
+    ★ **通过时再跑一次 `prepare_scheduling`**：申请挂着的期间班级可能停用、
+      小班人数可能掉到 3 以下、老师可能被停用。那时不能建课 —— 400，
+      申请保持 pending，管理员据此去驳回（不会静默建出一节违规的课）。
+
+    `created_by` 记**申请人**（老师），不是审批的管理员 —— 这节课是谁提出来的，
+      以后翻课表时更有用；谁批的看 `reviewed_by`。
+    """
+    request = parse_lesson_request(approval.payload)
+
+    # ★ 申请挂着的期间，管理员可能已经手动排了同一节 —— 再通过就是重复课。
+    #   400 而不是静默跳过：管理员得知道这条申请没用了，去驳回。
+    if (
+        _find_exact_lesson(
+            session,
+            class_id=request.class_id,
+            teacher_id=request.teacher_id,
+            date=request.date,
+            start_time=request.start_time,
+        )
+        is not None
+    ):
+        raise HTTPException(
+            status_code=_BAD_REQUEST,
+            detail="这个班这个时间已经有课了（可能已被管理员排过），请驳回这条申请",
+        )
+
+    lesson = lesson_service.create_lesson_from_request(
+        session,
+        class_id=request.class_id,
+        teacher_id=request.teacher_id,
+        lesson_date=request.date,
+        start_time=request.start_time,
+        hours=request.hours,
+        note=request.note,
+        created_by=approval.requested_by,
+    )
+
+    approval.status = ApprovalStatus.approved
+    approval.reviewed_by = actor.id
+    approval.reviewed_at = utcnow()
     session.add(approval)
     return lesson
 
@@ -272,7 +544,36 @@ def _to_read(row) -> ApprovalRead:
         teacher_id, teacher_name, requester_name, reviewer_name,
     ) = row
 
-    # 解析失败会 500 —— 刻意不吞（见 parse_reschedule 的说明）。
+    # 解析失败会 500 —— 刻意不吞（见 parse_* 的说明）。
+    if type_ == TYPE_CREATE_LESSON:
+        request = parse_lesson_request(payload)
+        return ApprovalRead(
+            id=approval_id,
+            type=type_,
+            target_id=target_id,
+            status=approval_status,
+            new_date=request.date,
+            new_start_time=request.start_time,
+            reason=request.reason,
+            hours=request.hours,
+            note=request.note,
+            # 还没有真实的课，这几项取 payload 里的快照（JOIN 出来的全是 None）
+            class_id=request.class_id,
+            class_name=request.class_name,
+            class_type=request.class_type,
+            teacher_id=request.teacher_id,
+            teacher_name=request.teacher_name,
+            lesson_date=None,
+            lesson_start_time=None,
+            requested_by=requested_by,
+            requested_by_name=requester_name or "",
+            requested_at=requested_at,
+            reviewed_by=reviewed_by,
+            reviewed_by_name=reviewer_name,
+            reviewed_at=reviewed_at,
+            reject_reason=reject_reason,
+        )
+
     new_date, new_start_time, reason = parse_reschedule(payload)
 
     return ApprovalRead(

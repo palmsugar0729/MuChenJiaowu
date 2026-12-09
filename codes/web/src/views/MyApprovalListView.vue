@@ -1,14 +1,18 @@
 <script setup>
 /**
- * 我的改期申请（老师）。
+ * 我的申请（老师）。
+ *
+ * 2026-12-09 起这里同时列**排课申请**和**改期申请** —— 两种都走同一套
+ * 「老师提 → 管理员批」的流程，没有理由分成两个入口。
  *
  * 入口挂在「我的」页 —— 为什么不放课程详情页：那里只带**最近一条**申请
  * （`lesson.approval`，后端 `latest_for_lesson` 按 id desc 取一条）。
  * 老师提过两次之后，前一条（比如撤回的那条）就看不见了 —— 用户 2026-10-29 报的。
  * 数据一直在库里，这一页把它列全。
  *
- * ⚠️ **只读**：撤回仍然在那节课的详情页做（`withdrawApproval`）。
- *    这里不重复放操作按钮，免得同一个动作有两个入口、两处状态要同步。
+ * ⚠️ **基本只读**：改期申请的撤回仍然在那节课的详情页做（`withdrawApproval`），
+ *    这里不重复放；**排课申请**没有课程详情页可去，所以 pending 时在这一页给
+ *    一个「撤回申请」按钮。
  *
  * **一页 10 条**（用户 2026-10-29 定的）：申请会一年年攒下去，一次全铺开在手机上
  * 要滑很久，而且越滑越不知道自己在第几条。分页在**前端切**（后端 `/approvals/my`
@@ -24,9 +28,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { listMyApprovals } from '@/api/approvals'
+import { listMyApprovals, withdrawApproval } from '@/api/approvals'
 import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
+import { confirmAction } from '@/composables/confirm'
 import { formatDate, formatDateTime, formatTime } from '@/utils/date'
 
 const PAGE_SIZE = 10
@@ -45,12 +50,28 @@ const STATUS_CLASSES = {
   withdrawn: 'tag--quiet',
 }
 
+/** 排课申请没有「现在的课」，展示方式跟改期申请不同。 */
+function isCreate(row) {
+  return row.type === 'lesson_create'
+}
+
 const route = useRoute()
 const router = useRouter()
 
 const rows = ref([])
 const loading = ref(true)
 const error = ref('')
+const notice = ref('')
+/** 正在撤回的那一条 —— 只锁那一行 */
+const busyId = ref(null)
+
+/**
+ * ★ 排课申请可以在**这一页**撤回：它还没有课程详情页可去（改期申请的撤回
+ *   仍然在课程详情页做）。只给 pending 的排课申请出按钮，历史记录保持只读。
+ */
+function canWithdraw(row) {
+  return isCreate(row) && row.status === 'pending'
+}
 
 // URL 里的页码。手改出来的乱七八糟的值（`?page=abc` / `?page=-1`）一律当第 1 页
 const page = computed(() => {
@@ -100,19 +121,42 @@ async function load() {
 }
 
 onMounted(load)
+
+async function withdraw(row) {
+  const ok = await confirmAction({
+    title: '撤回排课申请',
+    message: '撤回这条排课申请？撤回后可以重新提交。',
+    confirmText: '撤回',
+  })
+  if (!ok) return
+
+  error.value = ''
+  notice.value = ''
+  busyId.value = row.id
+  try {
+    await withdrawApproval(row.id)
+    notice.value = '已撤回排课申请，可以重新提交'
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busyId.value = null
+  }
+}
 </script>
 
 <template>
   <div class="page page--top page--tabbed">
     <div class="page__inner">
       <!-- 二级页（从「我的」点进来的），保留返回键 -->
-      <AppHeader title="我的改期申请" />
+      <AppHeader title="我的申请" />
 
       <p v-if="error" class="alert">{{ error }}</p>
+      <p v-if="notice" class="notice">{{ notice }}</p>
 
       <p v-if="loading" class="empty">加载中…</p>
 
-      <p v-else-if="!rows.length" class="empty">还没有提交过改期申请</p>
+      <p v-else-if="!rows.length" class="empty">还没有提交过申请</p>
 
       <div v-else>
         <div class="list">
@@ -124,8 +168,18 @@ onMounted(load)
               </span>
             </div>
 
-            <!-- 现在 → 申请改为。管理员审批时看的是这两行，老师回看也一样 -->
-            <p class="list__meta">
+            <!-- 排课申请：还没有课，只显示申请排到什么时候 -->
+            <template v-if="isCreate(row)">
+              <p class="list__meta">
+                <span class="tag">排课</span>
+                申请排课 {{ formatDate(row.new_date) }}
+                {{ formatTime(row.new_start_time) }} · {{ row.hours }} 课时
+              </p>
+              <p v-if="row.note" class="list__meta">排课备注：{{ row.note }}</p>
+            </template>
+
+            <!-- 改期申请：现在 → 申请改为。管理员审批时看的是这两行，老师回看也一样 -->
+            <p v-else class="list__meta">
               现在 {{ formatDate(row.lesson_date) }} {{ formatTime(row.lesson_start_time) }}
               <span class="arrow">→</span>
               申请改为 {{ formatDate(row.new_date) }} {{ formatTime(row.new_start_time) }}
@@ -138,6 +192,18 @@ onMounted(load)
             <p v-if="row.reject_reason" class="list__meta">
               驳回理由：{{ row.reject_reason }}
             </p>
+
+            <!-- 排课申请没有课程详情页，撤回入口就放在这一页 -->
+            <div v-if="canWithdraw(row)" class="toolbar">
+              <button
+                class="btn btn--sm btn--ghost"
+                type="button"
+                :disabled="busyId === row.id"
+                @click="withdraw(row)"
+              >
+                撤回申请
+              </button>
+            </div>
 
             <p class="list__meta list__meta--quiet">
               提交于 {{ formatDateTime(row.requested_at) }}
