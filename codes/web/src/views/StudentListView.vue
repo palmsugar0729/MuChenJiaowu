@@ -1,12 +1,12 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { listClasses } from '@/api/classes'
 import { listStudents } from '@/api/students'
 import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
-import { usePagination } from '@/composables/pagination'
+import { usePagination, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/composables/pagination'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -24,8 +24,24 @@ const showInactive = ref(false)
 const loading = ref(true)
 const error = ref('')
 
-/** 一页 5 个（用户 2026-11-27 定），页码在 `?page=` 里，刷新/返回都还在 */
-const { page, totalPages, pageItems, goPage, resetPage } = usePagination(students)
+/**
+ * 默认一页 5 个（用户 2026-11-27 定），可切 5 / 10 / 全部（2026-12-09 加）。
+ * 页码在 `?page=`、每页条数在 `?size=`，刷新/返回都还在。
+ */
+const {
+  page,
+  totalPages,
+  pageItems,
+  pageSize,
+  setPageSize,
+  goPage,
+  resetPage,
+} = usePagination(students)
+
+/** 条数选项只在「超过 5 个」或「用户主动选了非默认值」时出现 */
+const showPager = computed(
+  () => students.value.length > PAGE_SIZE || pageSize.value !== PAGE_SIZE,
+)
 
 async function load() {
   loading.value = true
@@ -141,27 +157,46 @@ watch([classId, showInactive], reloadFromFirstPage)
         </button>
       </div>
 
-      <!-- 一页 5 个（用户 2026-11-27 定：「不然看着太多了」） -->
-      <div v-if="!loading && students.length && totalPages > 1" class="pager">
-        <button
-          class="btn btn--ghost btn--sm"
-          type="button"
-          :disabled="page === 1"
-          @click="goPage(-1)"
-        >
-          上一页
-        </button>
-        <span class="pager__info">
-          第 {{ page }} / {{ totalPages }} 页 · 共 {{ students.length }} 人
-        </span>
-        <button
-          class="btn btn--ghost btn--sm"
-          type="button"
-          :disabled="page === totalPages"
-          @click="goPage(1)"
-        >
-          下一页
-        </button>
+      <!-- 默认一页 5 个，可切 5 / 10 / 全部（用户 2026-12-09 加） -->
+      <div v-if="!loading && students.length && showPager" class="pager pager--stack">
+        <div class="pager__row">
+          <span class="pager__label">每页</span>
+          <div class="segmented">
+            <button
+              v-for="option in PAGE_SIZE_OPTIONS"
+              :key="option.value"
+              class="segmented__btn"
+              :class="{ 'segmented__btn--on': pageSize === option.value }"
+              type="button"
+              @click="setPageSize(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="totalPages > 1" class="pager__row">
+          <button
+            class="btn btn--ghost btn--sm"
+            type="button"
+            :disabled="page === 1"
+            @click="goPage(-1)"
+          >
+            上一页
+          </button>
+          <span class="pager__info">
+            第 {{ page }} / {{ totalPages }} 页 · 共 {{ students.length }} 人
+          </span>
+          <button
+            class="btn btn--ghost btn--sm"
+            type="button"
+            :disabled="page === totalPages"
+            @click="goPage(1)"
+          >
+            下一页
+          </button>
+        </div>
+        <p v-else class="pager__info">共 {{ students.length }} 人</p>
       </div>
     </div>
 

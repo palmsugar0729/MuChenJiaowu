@@ -13,6 +13,7 @@ import {
 import { batchAddHours, listStudents } from '@/api/students'
 import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
+import { usePagination, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/composables/pagination'
 import { confirmAction } from '@/composables/confirm'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
@@ -36,6 +37,28 @@ const busy = ref(false)
 const picking = ref(false)
 const candidates = ref([])
 const selectedIds = ref([])
+
+/**
+ * 候选名单分页（用户 2026-12-09 定：也默认 5 条，可切 5 / 10 / 全部）。
+ * ⚠️ 这是同一页面里临时打开的面板，**不占 URL** —— 用本地状态，
+ *    免得和班级列表的 `?page=` / `?size=` 互相干扰。
+ */
+const {
+  page: candidatePage,
+  totalPages: candidateTotalPages,
+  pageItems: candidatePageItems,
+  pageSize: candidatePageSize,
+  setPageSize: setCandidatePageSize,
+  goPage: goCandidatePage,
+  resetPage: resetCandidatePage,
+} = usePagination(candidates, { syncUrl: false })
+
+/** 候选人数超过 5 个，或用户主动选了非默认条数时，才显示分页条 */
+const showCandidatePager = computed(
+  () =>
+    candidates.value.length > 0 &&
+    (candidates.value.length > PAGE_SIZE || candidatePageSize.value !== PAGE_SIZE),
+)
 
 /** 全班充课时面板 */
 const charging = ref(false)
@@ -107,6 +130,7 @@ async function openPicker() {
   notice.value = ''
   picking.value = true
   selectedIds.value = []
+  resetCandidatePage()
   try {
     // 后端返回的在册学生里可能已经有人在这个班了，这里按 id 排掉
     const all = await listStudents({ isActive: true })
@@ -337,7 +361,7 @@ async function removeClass() {
 
             <div v-else class="list">
               <label
-                v-for="s in candidates"
+                v-for="s in candidatePageItems"
                 :key="s.id"
                 class="checkbox"
                 :class="{ 'checkbox--off': !canPick(s.id) }"
@@ -350,6 +374,50 @@ async function removeClass() {
                 />
                 <span>{{ s.name }}（剩 {{ s.remaining_hours }} 课时）</span>
               </label>
+            </div>
+
+            <!-- 候选名单默认一页 5 个，可切 5 / 10 / 全部（用户 2026-12-09 加）。
+                 勾选跨页保留，选完直接点下面的「加入」 -->
+            <div v-if="showCandidatePager" class="pager pager--stack">
+              <div class="pager__row">
+                <span class="pager__label">每页</span>
+                <div class="segmented">
+                  <button
+                    v-for="option in PAGE_SIZE_OPTIONS"
+                    :key="option.value"
+                    class="segmented__btn"
+                    :class="{ 'segmented__btn--on': candidatePageSize === option.value }"
+                    type="button"
+                    @click="setCandidatePageSize(option.value)"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="candidateTotalPages > 1" class="pager__row">
+                <button
+                  class="btn btn--ghost btn--sm"
+                  type="button"
+                  :disabled="candidatePage === 1"
+                  @click="goCandidatePage(-1)"
+                >
+                  上一页
+                </button>
+                <span class="pager__info">
+                  第 {{ candidatePage }} / {{ candidateTotalPages }} 页 ·
+                  共 {{ candidates.length }} 人
+                </span>
+                <button
+                  class="btn btn--ghost btn--sm"
+                  type="button"
+                  :disabled="candidatePage === candidateTotalPages"
+                  @click="goCandidatePage(1)"
+                >
+                  下一页
+                </button>
+              </div>
+              <p v-else class="pager__info">共 {{ candidates.length }} 人</p>
             </div>
 
             <div class="toolbar">

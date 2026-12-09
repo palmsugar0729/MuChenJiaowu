@@ -19,7 +19,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listClasses } from '@/api/classes'
 import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
-import { usePagination } from '@/composables/pagination'
+import { usePagination, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/composables/pagination'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 
@@ -76,8 +76,24 @@ function isOverCapacity(klass) {
   return cap !== null && klass.student_count > cap
 }
 
-/** 一页 5 个（用户 2026-11-27 定），页码在 `?page=` 里 */
-const { page, totalPages, pageItems, goPage, resetPage } = usePagination(visibleClasses)
+/**
+ * 默认一页 5 个（用户 2026-11-27 定），可切 5 / 10 / 全部（2026-12-09 加）。
+ * 页码在 `?page=`、每页条数在 `?size=`。
+ */
+const {
+  page,
+  totalPages,
+  pageItems,
+  pageSize,
+  setPageSize,
+  goPage,
+  resetPage,
+} = usePagination(visibleClasses)
+
+/** 条数选项只在「超过 5 个」或「用户主动选了非默认值」时出现 */
+const showPager = computed(
+  () => visibleClasses.value.length > PAGE_SIZE || pageSize.value !== PAGE_SIZE,
+)
 
 async function load() {
   loading.value = true
@@ -111,11 +127,10 @@ watch(showInactive, () => {
 })
 
 function selectTab(tab) {
-  router.replace({
-    name: 'class-list',
-    // 「总览」不带 query，让地址栏干净（`/classes` 而不是 `/classes?tab=all`）
-    query: tab.key === ALL.key ? {} : { tab: tab.key },
-  })
+  // 换分类卡回第 1 页，但**每页条数保留**（用户选了「全部」就别切回 5 条）
+  const query = tab.key === ALL.key ? {} : { tab: tab.key }
+  if (route.query.size) query.size = route.query.size
+  router.replace({ name: 'class-list', query })
 }
 </script>
 
@@ -184,27 +199,50 @@ function selectTab(tab) {
         </button>
       </div>
 
-      <!-- 一页 5 个（用户 2026-11-27 定）。切分类卡会回第 1 页 -->
-      <div v-if="!loading && visibleClasses.length && totalPages > 1" class="pager">
-        <button
-          class="btn btn--ghost btn--sm"
-          type="button"
-          :disabled="page === 1"
-          @click="goPage(-1)"
-        >
-          上一页
-        </button>
-        <span class="pager__info">
-          第 {{ page }} / {{ totalPages }} 页 · 共 {{ visibleClasses.length }} 个班
-        </span>
-        <button
-          class="btn btn--ghost btn--sm"
-          type="button"
-          :disabled="page === totalPages"
-          @click="goPage(1)"
-        >
-          下一页
-        </button>
+      <!-- 默认一页 5 个，可切 5 / 10 / 全部（用户 2026-12-09 加）。
+           切分类卡会回第 1 页，但保留每页条数 -->
+      <div
+        v-if="!loading && visibleClasses.length && showPager"
+        class="pager pager--stack"
+      >
+        <div class="pager__row">
+          <span class="pager__label">每页</span>
+          <div class="segmented">
+            <button
+              v-for="option in PAGE_SIZE_OPTIONS"
+              :key="option.value"
+              class="segmented__btn"
+              :class="{ 'segmented__btn--on': pageSize === option.value }"
+              type="button"
+              @click="setPageSize(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="totalPages > 1" class="pager__row">
+          <button
+            class="btn btn--ghost btn--sm"
+            type="button"
+            :disabled="page === 1"
+            @click="goPage(-1)"
+          >
+            上一页
+          </button>
+          <span class="pager__info">
+            第 {{ page }} / {{ totalPages }} 页 · 共 {{ visibleClasses.length }} 个班
+          </span>
+          <button
+            class="btn btn--ghost btn--sm"
+            type="button"
+            :disabled="page === totalPages"
+            @click="goPage(1)"
+          >
+            下一页
+          </button>
+        </div>
+        <p v-else class="pager__info">共 {{ visibleClasses.length }} 个班</p>
       </div>
     </div>
 

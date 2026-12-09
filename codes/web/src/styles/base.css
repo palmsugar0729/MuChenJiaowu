@@ -669,7 +669,8 @@ button.list__item:active {
   gap: 12px;
 }
 
-/* 列表分页（班级 / 学生一页 5 条，用户 2026-11-27 定）。
+/* 列表分页（班级 / 学生默认一页 5 条，用户 2026-11-27 定；
+   2026-12-09 加「每页 5 / 10 / 全部」切换，班级加学生的候选名单也用）。
    放在 base.css 而不是各视图的 scoped：从「我的改期申请」起已经第三处了，
    复制三份必然漂。 */
 .pager {
@@ -677,6 +678,30 @@ button.list__item:active {
   align-items: center;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* 带「每页条数」的版本：条数一行、翻页一行，竖着排 */
+.pager--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.pager__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pager__label {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* 条数选择用系统里已有的分段控件；放进 pager 行后不要再顶一段间距 */
+.pager .segmented {
+  margin-top: 0;
 }
 
 .pager__info {
