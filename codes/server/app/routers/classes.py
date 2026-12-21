@@ -61,13 +61,19 @@ def list_classes(
     _actor: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> list[ClassListItem]:
-    """每行都带 `student_count`（在册人数，一次聚合算完，没有 N+1）。"""
+    """每行都带 `student_count`（在册人数）和 `student_names`（在册学生名字），
+    都是一次查完，没有 N+1。"""
+    rows = class_service.list_classes(session, is_active)
+    names_by_class = class_service.active_student_names(
+        session, [klass.id for klass, _ in rows]
+    )
     return [
         ClassListItem(
             **ClassRead.model_validate(klass).model_dump(),
             student_count=count,
+            student_names=names_by_class.get(klass.id, []),
         )
-        for klass, count in class_service.list_classes(session, is_active)
+        for klass, count in rows
     ]
 
 

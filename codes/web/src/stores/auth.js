@@ -11,7 +11,8 @@ const TOKEN_KEY = 'muchen_token'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    // token 持久化：老师手机上不该关个浏览器就要重登。
+    // token 放 sessionStorage（2026-12-21 用户反馈定的）：
+    // 同一个标签页刷新不掉登录，**关掉网页 / 浏览器就要重新登录**。
     // user 不持久化 —— role 是权限依据，宁可每次启动向后端要一份真实的。
     token: storage.get(TOKEN_KEY) || '',
     user: null,

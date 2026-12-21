@@ -109,9 +109,13 @@ class ClassListItem(ClassRead):
 
     单独一个模型而不是直接塞进 ClassRead：`create` / `patch` / `delete` 的返回值
     都是光秃秃的一行，没有人数可给（而且那三个接口也不需要它）。
+
+    `student_names`（2026-12-21 加）：当前在册学生的名字，按学生 id 排。
+    排课页选班级时要按「学生名 / 姓」搜 —— 不返回名字，前端就得每个班再查一次。
     """
 
     student_count: int
+    student_names: list[str] = []
 
 
 class ClassCreate(SQLModel):

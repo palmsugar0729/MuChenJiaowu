@@ -11,7 +11,8 @@
 import { buildQuery, request } from './client'
 
 /**
- * 班级列表。每行带 `student_count`（在册人数）。
+ * 班级列表。每行带 `student_count`（在册人数）和 `student_names`（在册学生名字，
+ * 排课页按学生名 / 姓搜班级用）。
  * `isActive` 传 undefined = 全都要（含已停用）；传 true 只看在册的。
  */
 export function listClasses(isActive) {

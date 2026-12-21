@@ -197,6 +197,34 @@ def member_count_subquery() -> Subquery:
     )
 
 
+def active_student_names(
+    session: Session, class_ids: list[int]
+) -> dict[int, list[str]]:
+    """每个班**当前在册**学生的名字，一次查完（避免列表页 N+1）。
+
+    供排课页按学生名 / 姓搜班级用（2026-12-21 用户反馈）。
+    口径与 `member_count_subquery()` 一致：`left_on IS NULL` 才算在册。
+    顺序按学生 id，跟班级详情页的在册名单一致。
+    """
+    if not class_ids:
+        return {}
+
+    rows = session.exec(
+        select(ClassStudent.class_id, Student.name)
+        .join(Student, Student.id == ClassStudent.student_id)
+        .where(
+            ClassStudent.class_id.in_(class_ids),
+            ClassStudent.left_on.is_(None),
+        )
+        .order_by(ClassStudent.class_id, Student.id)
+    ).all()
+
+    grouped: dict[int, list[str]] = {}
+    for class_id, name in rows:
+        grouped.setdefault(class_id, []).append(name)
+    return grouped
+
+
 def list_classes(
     session: Session, is_active: bool | None = None
 ) -> list[tuple[Class, int]]:

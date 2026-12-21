@@ -166,6 +166,34 @@ def test_班级列表的人数不含已退班的(
     assert client.get("/api/classes", headers=admin_headers).json()[0]["student_count"] == 0
 
 
+def test_班级列表带在册学生名字(
+    client, admin_headers, make_class, make_student
+):
+    """排课页按学生名 / 姓搜班级用：只列在册的，已退班的不出现。"""
+    klass = make_class(name="YDE001", class_type="1对2", rate=100.0)
+    make_class(name="YDY001")
+    first = make_student(name="张三")
+    second = make_student(name="李四")
+    left = make_student(name="王五")
+
+    for student in (first, second, left):
+        client.post(
+            f"/api/classes/{klass.id}/students",
+            json={"student_ids": [student.id], "joined_on": "2026-01-01"},
+            headers=admin_headers,
+        )
+    client.delete(
+        f"/api/classes/{klass.id}/students/{left.id}", headers=admin_headers
+    )
+
+    rows = {
+        c["name"]: c["student_names"]
+        for c in client.get("/api/classes", headers=admin_headers).json()
+    }
+    assert rows["YDE001"] == ["张三", "李四"]
+    assert rows["YDY001"] == []
+
+
 def test_超管也能建班级(client, super_admin_headers):
     """require_admin 必须包含超管，否则超管会被自己的系统挡在门外。"""
     response = client.post("/api/classes", json={"name": "YDY001"}, headers=super_admin_headers)

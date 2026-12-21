@@ -210,6 +210,7 @@ codes/server/
 - **新生建档默认送 48 课时**：`config.default_student_hours`，**记一条真的 `purchase` 流水**（不是给字段塞个初值——余额是流水求和算的，塞初值会让流水列表不完整）。续费才需要手动充值。⚠️ **选了级别就按级别送**（见上面 N1~N5 那条），48 是「没填级别」的兜底
 - **班级 `rate` 缺省按 `class_type` 查 `CLASS_RATES` 自动填**；类型不在表里又没给 rate 就 **400**，绝不静默落到 `DEFAULT_RATE`。PATCH 时**改类型不自动改价**
 - **班级有在册人数上限**：`core/class_rules.py` 的 `CLASS_CAPACITY` 是唯一真相源，`/classes/rules` 把它带出去给前端做即时反馈。⚠️ **不是「1对N → N 人」的机械推导**——小班三档（1对3/1对4/1对5）**共用 5 人上限**，这是用户 2026-10-05 明确定的口径，别按 N 去推。认不出的类型**不限制**（历史自定义类型不该被拦死）
+- **`GET /classes` 每行带 `student_names`**（2026-12-21 加）：当前在册学生的名字（按学生 id 排，与 `student_count` 同口径），供排课页按学生名 / 姓搜班级。`services/classes.active_student_names()` 一次查完，**没有 N+1**；只返回名字，不返回学生 id
 - **入班时数「还要占几个名额」不能只数没有行的**：退过班又回来的人 `left_on` 会被清掉、照样回到在册名单，他**也要占名额**。判据是 `row is None or row.left_on is not None`；已经在册的重复入班是幂等跳过，不占新名额
 - **改班级类型只在类型真的变了时查容量**：本来就超员的历史班如果连改个错别字都被拦，用户就没法自救了，只能去动数据库
 - **超员的历史数据允许存在**：规则上线前建的班（dev 库里的 `YDY001N5` 是 1对1 装了 2 人）不会自动退还。做法是**拦住新增 + 界面上标「超员」**，让人工去移出，不写数据迁移脚本
@@ -255,7 +256,7 @@ codes/web/src/
   api/payroll.js    # 计薪统计 + 工资表导出
   api/approvals.js  # 审批（管理员的待办 + 老师的「我的申请」）
   api/admin.js      # 用户列表（排课选老师用）
-  utils/storage.js  # localStorage 适配器        ← 平台适配器 1
+  utils/storage.js  # sessionStorage 适配器（关浏览器即登出）← 平台适配器 1
   utils/download.js # Blob 落盘（<a download>）  ← 平台适配器 2
   utils/date.js     # 日期工具（★ 见下面那条「别用 toISOString」）
   components/AppHeader.vue      # 顶栏（返回 + 标题 + 可选右侧按钮）
@@ -276,7 +277,7 @@ codes/web/src/
 - **主题色变量集中在 `src/styles/variables.css`**，主色 `#a9c5b3`。**不要引桌面版 Excel 那 12 个班级配色**——那套是「色差大、易区分」，和界面配色不是一个目的
 - **所有请求走 `src/api/` 的封装**，不在页面里裸调
 - **前端只写相对的 `/api`**：dev 靠 Vite 代理转发到本机 8000，生产靠 Nginx 反代。**不要写绝对地址**，否则手机访问时那个 `127.0.0.1` 会指向手机自己
-- **`api/` 和 `stores/` 里不许出现 `document` / `window` / `localStorage`**，**尤其不许 `import router`**——那会形成循环依赖，还会把 web 独有的路由拖进本该可移植的网络层。client 只认 `setTokenGetter` / `setUnauthorizedHandler` 两个回调，在 `main.js` 里接线。**平台差异只允许出现在 `utils/` 的适配器里，现在有两个**：`utils/storage.js`（存储，换 uniapp 改这一个）和 `utils/download.js`（下载 —— web 是 `<a download>`，uniapp 是 `uni.downloadFile` + `uni.saveFile`）。⚠️ 别把「不许出现 document」理解成「utils 也不行」，那会让下载无处可放；规矩的本意是**网络层和状态层必须可移植**
+- **`api/` 和 `stores/` 里不许出现 `document` / `window` / `localStorage` / `sessionStorage`**，**尤其不许 `import router`**——那会形成循环依赖，还会把 web 独有的路由拖进本该可移植的网络层。client 只认 `setTokenGetter` / `setUnauthorizedHandler` 两个回调，在 `main.js` 里接线。**平台差异只允许出现在 `utils/` 的适配器里，现在有两个**：`utils/storage.js`（存储，换 uniapp 改这一个）和 `utils/download.js`（下载 —— web 是 `<a download>`，uniapp 是 `uni.downloadFile` + `uni.saveFile`）。⚠️ 别把「不许出现 document」理解成「utils 也不行」，那会让下载无处可放；规矩的本意是**网络层和状态层必须可移植**
 - **业务逻辑放 store 的 actions 或 `api/`**，view 只做「取值 → 渲染 → 调用」。**只有跨页面共享的状态才建 store**（现在只有 `auth` / `meta`）——班级、学生、课程这些页面各拉各的数据，store 反而是个多余的中转层，直接 `api/` + 局部 `ref` 就行
 - **移动优先**：触控目标 ≥44px、不做「悬停才有」的交互、不用 `<table>`、宽度流式
 - 权限按角色控制按钮显隐，**同一套页面**（老师看，管理员多几个按钮）。`auth.isAdmin` 已包含超管
@@ -302,6 +303,17 @@ codes/web/src/
   锁屏两小时回来还能接着用。登出后 `replace` 到 `/login?idle=1`，登录页据此显示一句
   「超过 60 分钟没有操作，已自动退出登录」，别让人以为是被踢了。⚠️ 这是**前端**措施，
   token 本身的有效期没动
+- ★ **关闭网页 / 浏览器就要重新登录**（用户 2026-12-21 定）：token 放 **`sessionStorage`**
+  （`utils/storage.js`），不是 localStorage —— 同一个标签页刷新 / 站内跳转还在，
+  关标签页 / 浏览器就清空。⚠️ 最后操作时间也存 sessionStorage，`idleLogout` 在 `onMounted`
+  时立刻 `check()` 一次 —— 浏览器会话恢复会把 sessionStorage 一起恢复，不先对表就会
+  从「现在」重新开始计时。⚠️ `api/` 和 `stores/` 仍然不许直接碰 storage，只走 `utils/storage.js`
+- ★ **逐节明细是独立页**（用户 2026-12-21 定）：`/me/payroll`（路由名 `me-payroll`，`me` 前缀点亮
+  「我的」）；「我的」页只留「查看逐节明细（N 节）」按钮。新页面复用 `usePagination`，
+  默认 5 条、可切 5 / 10 / 全部；`month` / `page` / `size` 都进 URL
+- ★ **排课选班级是搜索框 + 列表，不是原生下拉**（用户 2026-12-21 定）：按班级名或**在册学生名**
+  （只输一个姓也行）子串匹配，同姓在不同班都列出来。数据来自 `GET /classes` 每行的
+  `student_names`（`services/classes.active_student_names()` 一次查完，别在页面里 N+1）
 - ★ **班级 / 学生列表默认一页 5 个，可切 5 / 10 / 全部**（用户 2026-11-27 定「不然看着太多了」，2026-12-09 加切条数）：
   用 `composables/pagination.js` 的 `usePagination(items)`，页码进 `?page=`、每页条数进 `?size=`（`all` = 全部）。
   ⚠️ 换搜索条件 / 切分类卡要 `resetPage()`（只回第 1 页、**保留条数**），否则搜完停在第 3 页、结果只有两条就是空白页。
@@ -446,6 +458,12 @@ codes/web/src/
   > ③ 学生到课证明（签名等）只写方案，见 `docs/试运行反馈.md` F3。
   > ④ **列表每页条数可切 5 / 10 / 全部**，班级加学生的候选名单也分页（见 F4）。
   > **无表结构变更。**
+- [x] **试运行反馈第二批**（2026-12-21，406 个测试全绿）
+  > ① **关闭网页即登出**：token 改放 sessionStorage，最后操作时间也持久化（F5）。
+  > ② **逐节明细独立页**：`/me/payroll`（`me-payroll`），「我的」页只留按钮；默认 5 条、
+  > 可切 5 / 10 / 全部（F6）。
+  > ③ **排课选班级改成搜索框 + 列表**：按班级名 / 学生名（姓也行）搜，
+  > `GET /classes` 每行带 `student_names`（F7）。**无表结构变更。**
 - [ ] **下一步**：Phase 6 微信小程序
 
 ---

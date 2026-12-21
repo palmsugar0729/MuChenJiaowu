@@ -98,6 +98,30 @@ const error = ref('')
 const busy = ref(false)
 
 /**
+ * ★ 2026-12-21 用户反馈：班级多的时候原生下拉框找不到班级 / 学生。
+ *   改成搜索框 + 班级列表：
+ *     - 打班级名能搜到
+ *     - 打学生名（写一个姓也行）能搜到，同姓在不同班都会列出来
+ *   数据来自 `GET /classes` 的 `student_names`（后端一次带出来，不在前端 N+1）。
+ */
+const classQuery = ref('')
+
+const filteredClasses = computed(() => {
+  const q = classQuery.value.trim().toLowerCase()
+  if (!q) return classes.value
+  return classes.value.filter((klass) => {
+    if (String(klass.name || '').toLowerCase().includes(q)) return true
+    return (klass.student_names || []).some((name) =>
+      String(name).toLowerCase().includes(q),
+    )
+  })
+})
+
+function pickClass(klass) {
+  form.value.class_id = klass.id
+}
+
+/**
  * ★ 连续排课（用户 2026-11-27 定）：勾上之后按「每 7 天一节」把后面几周一起排掉。
  *   编辑已有课程时不出这个选项 —— 改课只改这一节，别把后面几周也顺手改了。
  */
@@ -343,13 +367,53 @@ function resetRequested() {
           </div>
 
           <div v-else class="field">
-            <label class="field__label" for="class">班级</label>
-            <select id="class" v-model="form.class_id" class="field__select">
-              <option value="">请选择</option>
-              <option v-for="c in classes" :key="c.id" :value="c.id">
-                {{ c.name }}（{{ c.class_type }} · {{ c.student_count }} 人）
-              </option>
-            </select>
+            <label class="field__label" for="class-search">班级</label>
+            <input
+              id="class-search"
+              v-model="classQuery"
+              class="field__input"
+              type="search"
+              placeholder="搜班级名或学生名（写姓也行）"
+            />
+            <p v-if="selectedClass" class="field__hint">
+              已选：<strong>{{ selectedClass.name }}</strong>（{{ selectedClass.class_type }}）
+              <template v-if="selectedClass.student_names?.length">
+                · {{ selectedClass.student_names.join('、') }}
+              </template>
+            </p>
+            <p v-if="classQuery.trim()" class="field__hint">
+              找到 {{ filteredClasses.length }} 个班
+            </p>
+
+            <p v-if="!filteredClasses.length" class="empty">
+              {{
+                classQuery.trim()
+                  ? '没有匹配的班级，换个班级名或学生名字试试'
+                  : '还没有可排课的班级'
+              }}
+            </p>
+            <div v-else class="list class-picker">
+              <button
+                v-for="c in filteredClasses"
+                :key="c.id"
+                class="list__item class-picker__item"
+                :class="{ 'class-picker__item--on': Number(form.class_id) === c.id }"
+                type="button"
+                @click="pickClass(c)"
+              >
+                <div class="row">
+                  <p class="list__title">{{ c.name }}</p>
+                  <span class="tag">{{ c.class_type }}</span>
+                </div>
+                <p class="list__meta">
+                  {{ c.student_count }} 人
+                  <template v-if="c.student_names?.length">
+                    · {{ c.student_names.join('、') }}
+                  </template>
+                </p>
+              </button>
+            </div>
+
             <p v-if="smallClassNotReady" class="field__error">
               这个班只有 {{ selectedClass.student_count }} 名学生，小班要满
               {{ MIN_SMALL_CLASS_STUDENTS }} 人才能排课 —— 请先到班级页把学生加进去。
@@ -540,3 +604,24 @@ function resetRequested() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 排课选班级：搜索后可滚动的班级列表（2026-12-21 加） */
+.class-picker {
+  max-height: 320px;
+  margin-top: 8px;
+  overflow-y: auto;
+  /* 滚动时别把整个表单一起带着滚出屏幕 */
+  overscroll-behavior: contain;
+}
+
+.class-picker__item {
+  /* 行内边距比通用列表紧一点，尽量多露几行 */
+  padding: 12px 14px;
+}
+
+.class-picker__item--on {
+  background: var(--color-primary-light);
+  box-shadow: 0 0 0 2px var(--color-primary-dark);
+}
+</style>

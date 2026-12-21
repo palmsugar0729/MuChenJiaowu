@@ -6,6 +6,9 @@
  * 老师真正会点它的时刻是月底「把这个月工资表发给领导」，那本来就是收尾动作，
  * 跟「我是谁 / 退出登录」待在一起最顺。
  *
+ * ★ 2026-12-21：逐节明细不再全铺在这一页，点按钮去独立页 `/me/payroll` 看
+ *   （那里有分页和每页 5 / 10 / 全部切换）。
+ *
  * ⚠️ 月份存在 `route.query.month` 而不是 `ref`，理由同课程日视图的 `route.query.date`：
  *    刷新还在当月、返回不丢、链接能直接发给别人。所以用 `watch(month, load)` 而不是
  *    在每个入口手动调 —— 点月份选择器、点上下月、浏览器前进后退都会走到那儿。
@@ -18,7 +21,7 @@ import { exportPayroll, myPayroll, payrollSummary } from '@/api/payroll'
 import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
 import { useAuthStore } from '@/stores/auth'
-import { formatDate, formatTime, monthOf, shiftMonths, todayISO } from '@/utils/date'
+import { monthOf, shiftMonths, todayISO } from '@/utils/date'
 import { saveBlob } from '@/utils/download'
 
 const auth = useAuthStore()
@@ -85,6 +88,11 @@ const fmtMoney = (value) => Number(value ?? 0).toFixed(2)
 
 const hasLessons = computed(() => (mine.value?.lessons?.length ?? 0) > 0)
 const hasOverview = computed(() => (overview.value?.teachers?.length ?? 0) > 0)
+
+/** 逐节明细改到独立页显示（2026-12-21 用户反馈：全堆在「我的」页太长） */
+function openDetails() {
+  router.push({ name: 'me-payroll', query: { month: month.value } })
+}
 
 async function download(teacherId) {
   downloading.value = true
@@ -168,33 +176,18 @@ function logout() {
             </div>
           </div>
 
-          <!-- ★ 逐节明细：下载前先自己对一遍，金额不对时有据可查 -->
-          <template v-if="hasLessons">
-            <p class="section">逐节明细</p>
-            <div class="list">
-              <div
-                v-for="item in mine.lessons"
-                :key="item.lesson_id"
-                class="list__item"
-              >
-                <p class="list__title">
-                  {{ formatDate(item.lesson_date) }} {{ formatTime(item.start_time) }}
-                </p>
-                <p class="list__meta">
-                  {{ item.class_name }} · {{ item.class_type }} ·
-                  {{ fmtHours(item.hours) }} 课时 × {{ fmtMoney(item.rate) }} 元
-                </p>
-                <p class="list__meta list__meta--quiet">
-                  薪酬 {{ fmtMoney(item.salary) }} 元
-                  <template v-if="item.note"> · {{ item.note }}</template>
-                </p>
-              </div>
-            </div>
-          </template>
-
-          <p v-else class="empty">{{ month }} 没有已完成的课程</p>
+          <!-- ★ 逐节明细不堆在本页了（2026-12-21）：点按钮去独立页看，自带分页 -->
+          <p v-if="!hasLessons" class="empty">{{ month }} 没有已完成的课程</p>
 
           <div class="toolbar">
+            <button
+              class="btn btn--ghost"
+              type="button"
+              :disabled="!hasLessons"
+              @click="openDetails"
+            >
+              查看逐节明细（{{ mine.lessons.length }} 节）
+            </button>
             <button
               class="btn"
               type="button"

@@ -31,6 +31,13 @@ const routes = [
     name: 'me-approval-list',
     component: () => import('@/views/MyApprovalListView.vue'),
   },
+  // 逐节明细（2026-12-21 从「我的」页拆出来的独立页）。
+  // 名字也以 `me` 开头，TabBar 才会点亮「我的」。
+  {
+    path: '/me/payroll',
+    name: 'me-payroll',
+    component: () => import('@/views/PayrollDetailView.vue'),
+  },
   {
     path: '/contracts',
     name: 'contract-list',
