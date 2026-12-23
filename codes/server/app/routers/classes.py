@@ -8,7 +8,7 @@
 
 from datetime import date as Date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlmodel import Session
 
 from app.core.class_rules import (
@@ -23,7 +23,9 @@ from app.core.class_rules import (
 )
 from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
+from app.core.files import XLSX_MEDIA_TYPE, content_disposition
 from app.db import get_session
+from app.exporters import class_excel
 from app.models import Class, ClassStudent, Student, User, utcnow
 from app.schemas import (
     ClassCreate,
@@ -37,6 +39,7 @@ from app.schemas import (
     ClassUpdate,
 )
 from app.services import classes as class_service
+from app.services import class_records as class_record_service
 from app.services import students as student_service
 
 router = APIRouter(prefix="/classes", tags=["班级"])
@@ -146,6 +149,58 @@ def get_class(
         student_count=len(rows),  # 在册人数就是 rows 的条数，不必再查一次
         total_hours=class_service.total_completed_hours(session, class_id),
         has_lessons=class_service.lesson_count(session, class_id) > 0,
+    )
+
+
+@router.get(
+    "/{class_id}/lessons/export",
+    summary="导出班级上课记录（.xlsx）",
+    response_class=Response,
+    responses={200: {"content": {XLSX_MEDIA_TYPE: {}}}},
+)
+def export_class_lessons(
+    class_id: int,
+    _actor: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    """导出这个班**全部**已完成 / 已取消的课（2026-12-23 用户定）。
+
+    - 不按月份，全量导出；还没上的 `scheduled` 不导；
+    - 白底不配色；顶部写班级名 + 任课老师，备注列是上课内容；
+    - 最后一栏写「当前剩余课时」= 当前在册学生余额合计，不展开明细；
+    - 没有任何已完成 / 已取消的课 → 400，不生成空表（同学生记录导出）。
+
+    登录即可导（老师、管理员都能用）。
+    """
+    klass = class_service.get_class_or_404(session, class_id)
+    rows = class_record_service.lesson_records(session, class_id)
+    if not rows:
+        raise HTTPException(
+            status_code=_BAD_REQUEST,
+            detail="这个班还没有可导出的上课记录（已完成的课或已取消的课）",
+        )
+
+    # 顶部「任课老师」：按课程出现顺序去重，一个老师就显示一个名字
+    teacher_names = list(dict.fromkeys(row.teacher_name for row in rows))
+
+    # 当前剩余课时 = 当前在册学生各自的余额之和（已退班的不算）
+    members = class_service.list_class_students(session, class_id)
+    remaining_hours = round(sum(hours for _, _, hours in members), 2)
+
+    content = class_excel.build_bytes(
+        class_name=klass.name,
+        teacher_names=teacher_names,
+        rows=rows,
+        remaining_hours=remaining_hours,
+    )
+    filename = f"{class_excel.safe_filename(klass.name)}_上课记录.xlsx"
+
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": content_disposition(filename, "class_lessons.xlsx")
+        },
     )
 
 

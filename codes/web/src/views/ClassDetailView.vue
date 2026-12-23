@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   addClassStudents,
   deleteClass,
+  exportClassLessons,
   getClass,
   listClassStudents,
   removeClassStudent,
@@ -18,6 +19,7 @@ import { confirmAction } from '@/composables/confirm'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 import { formatDate, todayISO } from '@/utils/date'
+import { saveBlob } from '@/utils/download'
 
 const auth = useAuthStore()
 const meta = useMetaStore()
@@ -32,6 +34,8 @@ const error = ref('')
 /** 操作反馈（加了学生、充了课时），跟 error 分开显示 */
 const notice = ref('')
 const busy = ref(false)
+/** 导出上课记录中 —— 只锁这个按钮 */
+const downloadingRecords = ref(false)
 
 /** 加学生面板 */
 const picking = ref(false)
@@ -122,6 +126,26 @@ async function reloadStudents() {
   if (detail.value) {
     detail.value.students = rows
     detail.value.student_count = rows.length
+  }
+}
+
+/**
+ * 导出这个班的上课记录（2026-12-23 用户定）。
+ * 全量已完成 / 已取消的课，不含还没上的；没有可导记录时后端 400，
+ * 把原话显示出来就行。
+ */
+async function downloadRecords() {
+  error.value = ''
+  notice.value = ''
+  downloadingRecords.value = true
+  try {
+    const { blob, filename } = await exportClassLessons(classId)
+    saveBlob(blob, filename || `${detail.value.name}_上课记录.xlsx`)
+    notice.value = '上课记录已开始下载，请到「下载」里查看'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    downloadingRecords.value = false
   }
 }
 
@@ -317,6 +341,18 @@ async function removeClass() {
           </div>
 
           <p v-if="detail.note" class="list__meta">{{ detail.note }}</p>
+        </div>
+
+        <!-- 导出班级上课记录（2026-12-23 加；老师、管理员都能点） -->
+        <div class="toolbar">
+          <button
+            class="btn btn--ghost"
+            type="button"
+            :disabled="downloadingRecords"
+            @click="downloadRecords"
+          >
+            {{ downloadingRecords ? '正在导出…' : '导出上课记录' }}
+          </button>
         </div>
 
         <!-- 加学生（管理员） -->

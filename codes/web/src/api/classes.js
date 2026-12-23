@@ -8,7 +8,7 @@
  *   - `removeClassStudent` 是**软移出**，只写 left_on，行还留着
  */
 
-import { buildQuery, request } from './client'
+import { buildQuery, request, requestBlob } from './client'
 
 /**
  * 班级列表。每行带 `student_count`（在册人数）和 `student_names`（在册学生名字，
@@ -31,6 +31,16 @@ export function createClass(payload) {
 /** 详情：基础信息 + 在册学生 + 累计已上课时 + has_lessons（能不能删）。 */
 export function getClass(id) {
   return request(`/classes/${id}`)
+}
+
+/**
+ * 导出班级上课记录（.xlsx）→ `{ blob, filename }`，落盘见 `utils/download.js`。
+ *
+ * 全量导出该班已完成 / 已取消的课（不含还没上的），白底不配色；
+ * 顶部有班级名和任课老师，最后一行是当前在册学生剩余课时合计。
+ */
+export function exportClassLessons(id) {
+  return requestBlob(`/classes/${id}/lessons/export`)
 }
 
 /**
