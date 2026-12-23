@@ -84,7 +84,11 @@ function openApprovals() {
 
 function goTo(next) {
   if (!next) return // <input type="date"> 被清空时给的就是空串
-  router.replace({ name: 'lesson-list', query: { date: next } })
+  // ★ 2026-12-23 修复：在时间轴档里翻日期（前一天 / 后一天 / 日历选天 / 今天）
+  //   要把 `view=timeline` 一起带走，否则会掉回列表 —— 切哪一档只能由用户手动点。
+  const query = { date: next }
+  if (dayView.value === 'timeline') query.view = 'timeline'
+  router.replace({ name: 'lesson-list', query })
 }
 
 /**
