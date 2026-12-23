@@ -54,7 +54,41 @@ const date = computed(() => route.query.date || todayISO())
 /** ★ 网格画哪个月。从 `date` 派生，**不是**第二个 query 参数。 */
 const month = computed(() => monthOf(date.value))
 
+/**
+ * 月视图内部两档（2026-12-23 加）：`月历` / `详情`。
+ * 跟日视图的 `?view=timeline` 一样进 URL；默认月历。
+ */
+const monthView = computed(() =>
+  route.query.view === 'detail' ? 'detail' : 'calendar',
+)
+
 const cells = computed(() => monthGrid(month.value))
+
+/**
+ * 把月历格子按「周」切成 7 天一组的行，给「详情」档用。
+ * 每行只保留属于本月的日期（月头 / 月尾的 null 补位去掉）。
+ */
+const weeks = computed(() => {
+  const rows = []
+  for (let i = 0; i < cells.value.length; i += 7) {
+    const days = cells.value.slice(i, i + 7).filter(Boolean)
+    if (!days.length) continue
+    rows.push({
+      key: days[0].iso,
+      startIso: days[0].iso,
+      endIso: days[days.length - 1].iso,
+      days,
+    })
+  }
+  return rows
+})
+
+/** 详情档：哪些周是展开的（`?weeks=2026-12-01,2026-12-08`，可同时开多周） */
+const expandedWeekKeys = computed(() => {
+  const raw = route.query.weeks
+  const text = Array.isArray(raw) ? raw.join(',') : String(raw || '')
+  return new Set(text.split(',').filter(Boolean))
+})
 
 const lessons = ref([])
 const loading = ref(true)
@@ -132,6 +166,41 @@ const dayLessons = computed(() =>
   lessons.value.filter((lesson) => lesson.lesson_date === date.value),
 )
 
+/**
+ * 详情档按天分组：**不显示已取消的课**（用户 2026-12-23 定）。
+ * 月历格子的节数徽标本来也不数已取消的课，这里跟它同口径。
+ */
+const detailLessonsByDay = computed(() => {
+  const map = {}
+  for (const lesson of lessons.value) {
+    if (lesson.status === 'cancelled') continue
+    if (!map[lesson.lesson_date]) map[lesson.lesson_date] = []
+    map[lesson.lesson_date].push(lesson)
+  }
+  return map
+})
+
+function detailDayLessons(iso) {
+  return detailLessonsByDay.value[iso] || []
+}
+
+function weekCount(week) {
+  return week.days.reduce((sum, day) => sum + detailDayLessons(day.iso).length, 0)
+}
+
+function isWeekOpen(key) {
+  return expandedWeekKeys.value.has(key)
+}
+
+function shortDay(iso) {
+  return iso.slice(5).replace('-', '/')
+}
+
+function weekRange(week) {
+  if (week.startIso === week.endIso) return shortDay(week.startIso)
+  return `${shortDay(week.startIso)}–${shortDay(week.endIso)}`
+}
+
 const monthLabel = computed(() => {
   const [year, mon] = month.value.split('-')
   return `${year} 年 ${Number(mon)} 月`
@@ -153,10 +222,16 @@ function cellLabel(cell) {
  * ★ 和选天、翻月一样统一用 `replace`（日视图 `goTo`、班级页 `selectTab` 也是）：
  *   视图和日期都只是「课程」这个 tab 上的过滤器，不是导航层级，
  *   别让后退键在每一天之间走一遍。代价是后退不回到日视图，直接离开课程区。
+ * ★ 在详情档里翻月 / 点今天也要留住 `view=detail`（不再掉回月历）。
  */
-function goDate(next) {
+function goDate(next, { keepWeeks = false } = {}) {
   if (!next) return // 手输 URL 被改坏、<input> 被清空都可能给空串
-  router.replace({ name: 'lesson-month', query: { date: next } })
+  const query = { date: next }
+  if (monthView.value === 'detail') {
+    query.view = 'detail'
+    if (keepWeeks && route.query.weeks) query.weeks = route.query.weeks
+  }
+  router.replace({ name: 'lesson-month', query })
 }
 
 /**
@@ -167,6 +242,30 @@ function goDate(next) {
 function goMonth(target) {
   if (!target) return // <input type="month"> 被清空时给的就是空串
   goDate(moveDayToMonth(date.value, target))
+}
+
+/** 切月视图内部档位：月历 / 详情 */
+function goMonthMode(kind) {
+  if (kind === monthView.value) return
+  const query = { date: date.value }
+  if (kind === 'detail') query.view = 'detail'
+  router.replace({ name: 'lesson-month', query })
+}
+
+/** 详情档展开 / 收起某一周（可以同时展开多周） */
+function toggleWeek(key) {
+  // 只保留当前月份里真的存在的周 key，防止旧月份留下的 key 越积越多
+  const valid = new Set(weeks.value.map((week) => week.key))
+  const next = new Set(
+    [...expandedWeekKeys.value].filter((item) => valid.has(item)),
+  )
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+
+  const query = { ...route.query }
+  if (next.size) query.weeks = [...next].sort().join(',')
+  else delete query.weeks
+  router.replace({ query })
 }
 
 /** 切回日视图，把选中那天带过去。 */
@@ -211,6 +310,26 @@ function openLesson(item) {
         <button class="segmented__btn segmented__btn--on" type="button">月</button>
       </div>
 
+      <!-- 月视图内部两档：月历 / 详情（2026-12-23 加） -->
+      <div class="segmented">
+        <button
+          class="segmented__btn"
+          :class="{ 'segmented__btn--on': monthView === 'calendar' }"
+          type="button"
+          @click="goMonthMode('calendar')"
+        >
+          月历
+        </button>
+        <button
+          class="segmented__btn"
+          :class="{ 'segmented__btn--on': monthView === 'detail' }"
+          type="button"
+          @click="goMonthMode('detail')"
+        >
+          详情
+        </button>
+      </div>
+
       <div class="card">
         <div class="field">
           <label class="field__label" for="lesson-month">{{ monthLabel }}</label>
@@ -247,6 +366,8 @@ function openLesson(item) {
       <p v-if="loading" class="hint">加载中…</p>
 
       <template v-else>
+        <!-- ── 月历档 ───────────────────────────────── -->
+        <template v-if="monthView === 'calendar'">
         <!-- ★ 月历**满宽，不套 .card**：套进去左右各 20px，360px 的安卓机上
              格子只剩 ~39px，跌破 44px 的触控目标。所以它是 .page__inner 的
              直接子元素，白底和圆角自己带。 -->
@@ -308,6 +429,58 @@ function openLesson(item) {
         </div>
 
         <p v-if="!auth.isAdmin" class="hint">这里只有你自己的课</p>
+        </template>
+
+        <!-- ── 详情档：按周折叠，可同时展开多周（2026-12-23 加）───── -->
+        <template v-else>
+          <div class="weeks">
+            <div v-for="week in weeks" :key="week.key" class="week">
+              <button
+                class="week__head"
+                type="button"
+                :aria-expanded="isWeekOpen(week.key)"
+                @click="toggleWeek(week.key)"
+              >
+                <span class="week__arrow">{{ isWeekOpen(week.key) ? '▾' : '▸' }}</span>
+                <span class="week__range">{{ weekRange(week) }}</span>
+                <span v-if="weekCount(week)" class="week__count">
+                  {{ weekCount(week) }} 节
+                </span>
+              </button>
+
+              <div v-if="isWeekOpen(week.key)" class="week__body">
+                <div v-for="day in week.days" :key="day.iso" class="week-day">
+                  <div class="week-day__head">
+                    <span class="week-day__weekday">{{ weekdayLabel(day.iso) }}</span>
+                    <span>{{ shortDay(day.iso) }}</span>
+                  </div>
+
+                  <div
+                    v-if="detailDayLessons(day.iso).length"
+                    class="week-day__lessons"
+                  >
+                    <button
+                      v-for="item in detailDayLessons(day.iso)"
+                      :key="item.id"
+                      class="week-lesson"
+                      type="button"
+                      @click="openLesson(item)"
+                    >
+                      <span class="week-lesson__time">
+                        {{ formatTime(item.start_time) }}
+                      </span>
+                      <span class="week-lesson__class">{{ item.class_name }}</span>
+                      <span class="week-lesson__teacher">{{ item.teacher_name }}</span>
+                    </button>
+                  </div>
+                  <!-- 没课的那天：右边空白（用户 2026-12-23 定，不写「没有课」） -->
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p v-if="!auth.isAdmin" class="hint">这里只有你自己的课</p>
+        </template>
       </template>
     </div>
 
@@ -395,6 +568,138 @@ function openLesson(item) {
 
 @media (hover: hover) {
   .calendar__day:hover {
+    background: var(--color-primary-light);
+  }
+}
+
+/* ── 详情档：按周折叠，可同时展开多周 ─────────────────── */
+.weeks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.week {
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: 0 2px 12px rgba(47, 62, 54, 0.06);
+  overflow: hidden;
+}
+
+.week__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 12px 14px;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.week__head:active {
+  background: var(--color-primary-light);
+}
+
+.week__arrow {
+  flex: none;
+  width: 14px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.week__range {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.week__count {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.week__body {
+  padding: 0 12px 10px;
+}
+
+.week-day + .week-day {
+  margin-top: 10px;
+}
+
+.week-day__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 4px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.week-day__weekday {
+  font-weight: 600;
+}
+
+.week-day__lessons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.week-lesson {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-light);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.week-lesson:active {
+  border-color: var(--color-primary-dark);
+  background: var(--color-surface);
+}
+
+.week-lesson__time {
+  flex: none;
+  width: 42px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-lesson__class {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.week-lesson__teacher {
+  flex: none;
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+@media (hover: hover) {
+  .week__head:hover {
     background: var(--color-primary-light);
   }
 }
