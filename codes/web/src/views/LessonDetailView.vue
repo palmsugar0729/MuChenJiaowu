@@ -28,8 +28,11 @@ import { withdrawApproval } from '@/api/approvals'
 import {
   cancelLesson,
   completeLesson,
+  createLesson,
   deleteLesson,
   getLesson,
+  listLessons,
+  requestLesson,
   rescheduleLesson,
   submitAttendance,
 } from '@/api/lessons'
@@ -41,6 +44,7 @@ import {
   formatDate,
   formatDateTime,
   formatTime,
+  shiftDays,
   todayISO,
   weekdayLabel,
 } from '@/utils/date'
@@ -82,6 +86,16 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
+
+/**
+ * ★ 2026-12-25 用户定的「顺排下一节」（方案 B）：
+ *   只在点完「完成上课」成功之后，当页出现一次；离开 / 刷新就没了 ——
+ *   回头再想排课就走正规的「排课 / 申请排课」流程。
+ */
+const nextPrompt = ref(false)
+const nextDate = ref('')
+const nextError = ref('')
+const nextBusy = ref(false)
 
 /** 本地勾选：student_id → 'present' | 'leave' | 'absent' */
 const marks = ref({})
@@ -359,13 +373,14 @@ function collectItems() {
   }))
 }
 
-async function run(action, successMessage) {
+async function run(action, successMessage, after = null) {
   busy.value = true
   error.value = ''
   notice.value = ''
   try {
     apply(await action())
     notice.value = successMessage
+    if (after) after()
   } catch (e) {
     error.value = e.message
   } finally {
@@ -387,7 +402,81 @@ async function finish() {
   run(
     () => completeLesson(lessonId, content.value.trim(), collectItems()),
     '已完成上课，学生课时已扣除',
+    () => {
+      // 完成后给一个一次性的「顺排下一节」入口（默认原课日期 + 1 天）
+      nextError.value = ''
+      nextDate.value = shiftDays(detail.value.lesson_date, 1)
+      nextPrompt.value = true
+    },
   )
+}
+
+/**
+ * 顺排下一节（2026-12-25 加，方案 B）：
+ * - 复制班级 / 老师 / 开始时间 / 课时 / 排课备注；不复制上课内容，费率按班级当前快照；
+ * - 管理员直接建课并跳到新课详情；老师走排课申请（需管理员批准）；
+ * - 原课完全不动，这是新建一节已排课的课。
+ */
+async function scheduleNext() {
+  if (!nextDate.value) {
+    nextError.value = '请选择下一节的日期'
+    return
+  }
+
+  nextBusy.value = true
+  nextError.value = ''
+  error.value = ''
+
+  const base = {
+    class_id: detail.value.class_id,
+    date: nextDate.value,
+    start_time: detail.value.start_time,
+    hours: detail.value.hours,
+    note: detail.value.note,
+  }
+
+  try {
+    if (auth.isAdmin) {
+      // 同班 + 同老师 + 同一天 + 同一开始时间已有课（没取消）就拦住
+      const sameDay = await listLessons({
+        date: nextDate.value,
+        classId: detail.value.class_id,
+      })
+      const clash = sameDay.find(
+        (item) =>
+          item.teacher_id === detail.value.teacher_id &&
+          formatTime(item.start_time) === formatTime(detail.value.start_time) &&
+          item.status !== 'cancelled',
+      )
+      if (clash) {
+        nextError.value = '这个班这个时间已经有课了'
+        return
+      }
+
+      const saved = await createLesson({
+        ...base,
+        teacher_id: detail.value.teacher_id,
+      })
+      nextPrompt.value = false
+      router.push({
+        name: 'lesson-detail',
+        params: { id: saved.id },
+        query: { date: saved.lesson_date },
+      })
+      return
+    }
+
+    await requestLesson({
+      ...base,
+      reason: `续排（原课 ${detail.value.lesson_date}）`,
+    })
+    nextPrompt.value = false
+    notice.value = '排课申请已提交，等管理员批准后才会出现在课表上'
+  } catch (e) {
+    nextError.value = e.message
+  } finally {
+    nextBusy.value = false
+  }
 }
 
 function saveAttendance() {
@@ -763,6 +852,45 @@ function goBackList() {
           >
             保存考勤
           </button>
+        </div>
+
+        <!-- ★ 顺排下一节（2026-12-25 方案 B）：只在刚点完「完成上课」成功后出现一次 -->
+        <div v-if="nextPrompt" class="card">
+          <p class="section">顺排下一节？</p>
+          <p class="field__hint">
+            将按这节课新建一节：{{ detail.class_name }} · {{ detail.teacher_name }} ·
+            {{ formatTime(detail.start_time) }} 开始 · {{ detail.hours }} 课时<template
+              v-if="detail.note"
+            > · 备注：{{ detail.note }}</template>
+            （<strong>不会改动</strong>上面这节已完成的课）
+          </p>
+          <div class="field">
+            <label class="field__label" for="next-date">下一节日期</label>
+            <input id="next-date" v-model="nextDate" class="field__input" type="date" />
+          </div>
+          <p v-if="nextError" class="field__error">{{ nextError }}</p>
+          <div class="toolbar">
+            <button
+              class="btn"
+              type="button"
+              :disabled="nextBusy || !nextDate"
+              @click="scheduleNext"
+            >
+              {{ nextBusy ? '正在处理…' : auth.isAdmin ? '排课' : '提交排课申请' }}
+            </button>
+            <button
+              class="btn btn--ghost"
+              type="button"
+              :disabled="nextBusy"
+              @click="nextPrompt = false"
+            >
+              不用了
+            </button>
+          </div>
+          <p v-if="!auth.isAdmin" class="field__hint">
+            老师提交的排课申请要等管理员批准后才会出现在课表上；理由自动记为
+            「续排（原课 {{ detail.lesson_date }}）」。
+          </p>
         </div>
 
         <template v-if="auth.isAdmin">
