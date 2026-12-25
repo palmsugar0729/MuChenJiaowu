@@ -545,6 +545,22 @@ button.list__item:active {
   opacity: 0.85;
 }
 
+/* 鼠标悬停高亮（2026-12-25 用户反馈）：只在真有 hover 的设备上做，
+   手机点一下不会留下「粘住」的 hover 背景。禁用态不高亮。 */
+@media (hover: hover) {
+  .btn--ghost:hover:not(:disabled) {
+    background: var(--color-primary-light);
+  }
+
+  .btn:not(.btn--ghost):not(.btn--danger):hover:not(:disabled) {
+    background: var(--color-primary-dark);
+  }
+
+  .btn--danger:hover:not(:disabled) {
+    opacity: 0.85;
+  }
+}
+
 /* 次要按钮：放进 .toolbar 里并排用，不再占满整行 */
 .btn--sm {
   display: inline-block;
