@@ -103,6 +103,12 @@ const routes = [
     name: 'class-detail',
     component: () => import('@/views/ClassDetailView.vue'),
   },
+  // 班级排课流水（2026-12-25 加）：名字以 `class` 开头 → TabBar 点亮「班级」。
+  {
+    path: '/classes/:id/lessons',
+    name: 'class-lesson-list',
+    component: () => import('@/views/ClassLessonListView.vue'),
+  },
   {
     path: '/classes/:id/edit',
     name: 'class-edit',
@@ -122,6 +128,12 @@ const routes = [
     path: '/students/:id',
     name: 'student-detail',
     component: () => import('@/views/StudentDetailView.vue'),
+  },
+  // 学生课时流水（2026-12-25 从学生详情页拆出来）。名字以 `student` 开头点亮「学生」tab。
+  {
+    path: '/students/:id/hours',
+    name: 'student-hours',
+    component: () => import('@/views/StudentHoursView.vue'),
   },
   {
     path: '/students/:id/edit',

@@ -18,7 +18,7 @@ import { usePagination, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/composables/pagin
 import { confirmAction } from '@/composables/confirm'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
-import { formatDate, todayISO } from '@/utils/date'
+import { todayISO } from '@/utils/date'
 import { saveBlob } from '@/utils/download'
 
 const auth = useAuthStore()
@@ -147,6 +147,11 @@ async function downloadRecords() {
   } finally {
     downloadingRecords.value = false
   }
+}
+
+/** 详情预览：跳去这个班的排课流水页（2026-12-25 加） */
+function openLessonFlow() {
+  router.push({ name: 'class-lesson-list', params: { id: classId } })
 }
 
 async function openPicker() {
@@ -343,8 +348,11 @@ async function removeClass() {
           <p v-if="detail.note" class="list__meta">{{ detail.note }}</p>
         </div>
 
-        <!-- 导出班级上课记录（2026-12-23 加；老师、管理员都能点） -->
+        <!-- 排课流水入口 + 导出班级上课记录（2026-12-23 / 12-25 加；老师、管理员都能点） -->
         <div class="toolbar">
+          <button class="btn btn--ghost" type="button" @click="openLessonFlow">
+            详情预览
+          </button>
           <button
             class="btn btn--ghost"
             type="button"
@@ -517,7 +525,6 @@ async function removeClass() {
               </button>
               <strong>剩 {{ s.remaining_hours }} 课时</strong>
             </div>
-            <p class="list__meta">入班 {{ formatDate(s.joined_on) }}</p>
 
             <div v-if="auth.isAdmin" class="toolbar">
               <button

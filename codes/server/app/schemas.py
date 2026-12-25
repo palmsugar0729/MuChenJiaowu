@@ -202,6 +202,23 @@ class ClassStudentsAdd(SQLModel):
     joined_on: Date
 
 
+class ClassLessonRead(SQLModel):
+    """班级详情 → 排课流水预览的一行（2026-12-25 用户加）。
+
+    包含该班**所有状态**的课（已排课 / 已完成 / 已取消）—— 跟导出只看
+    已完成 + 已取消不同，这是「排课流水」，未来要上的也能看到。
+    """
+
+    id: int
+    lesson_date: Date
+    start_time: time
+    hours: float
+    status: LessonStatus
+    teacher_name: str
+    note: str
+    content: str
+
+
 # ── 学生 ──────────────────────────────────────────
 
 

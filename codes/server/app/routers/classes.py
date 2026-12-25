@@ -30,6 +30,7 @@ from app.models import Class, ClassStudent, Student, User, utcnow
 from app.schemas import (
     ClassCreate,
     ClassDetailRead,
+    ClassLessonRead,
     ClassListItem,
     ClassRead,
     ClassRulesRead,
@@ -150,6 +151,38 @@ def get_class(
         total_hours=class_service.total_completed_hours(session, class_id),
         has_lessons=class_service.lesson_count(session, class_id) > 0,
     )
+
+
+@router.get(
+    "/{class_id}/lessons",
+    response_model=list[ClassLessonRead],
+    summary="班级排课流水",
+)
+def list_class_lessons(
+    class_id: int,
+    _actor: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> list[ClassLessonRead]:
+    """班级详情 →「详情预览」看的排课流水（2026-12-25 加）。
+
+    返回该班**所有状态**的课（已排课 / 已完成 / 已取消），按日期、时间排序。
+    ⚠️ 跟导出不同：导出只含已完成 + 已取消；排课流水把还没上的也列出来。
+    登录即可看（老师、管理员都能看，跟班级详情 / 导出同权限）。
+    """
+    class_service.get_class_or_404(session, class_id)
+    return [
+        ClassLessonRead(
+            id=row.id,
+            lesson_date=row.date,
+            start_time=row.start_time,
+            hours=row.hours,
+            status=row.status,
+            teacher_name=row.teacher_name,
+            note=row.note,
+            content=row.content,
+        )
+        for row in class_record_service.all_lessons(session, class_id)
+    ]
 
 
 @router.get(

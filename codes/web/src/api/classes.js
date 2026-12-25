@@ -33,6 +33,11 @@ export function getClass(id) {
   return request(`/classes/${id}`)
 }
 
+/** 班级排课流水（所有状态：已排课 / 已完成 / 已取消），班级详情「详情预览」用。 */
+export function listClassLessons(id) {
+  return request(`/classes/${id}/lessons`)
+}
+
 /**
  * 导出班级上课记录（.xlsx）→ `{ blob, filename }`，落盘见 `utils/download.js`。
  *

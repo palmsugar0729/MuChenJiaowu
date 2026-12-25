@@ -13,7 +13,6 @@ import AppHeader from '@/components/AppHeader.vue'
 import TabBar from '@/components/TabBar.vue'
 import { confirmAction } from '@/composables/confirm'
 import { useAuthStore } from '@/stores/auth'
-import { formatDateTime } from '@/utils/date'
 import { saveBlob } from '@/utils/download'
 
 const auth = useAuthStore()
@@ -33,12 +32,6 @@ const downloadingRecords = ref(false)
 /** 记账面板。默认「充值」—— 那是 99% 的用法，调整是纠错才用的。 */
 const charging = ref(false)
 const form = ref({ type: 'purchase', amount: '', note: '' })
-
-const TXN_LABELS = {
-  purchase: '充值',
-  consume: '上课扣除',
-  adjust: '调整',
-}
 
 const isAdjust = computed(() => form.value.type === 'adjust')
 
@@ -156,9 +149,9 @@ async function downloadRecords() {
   }
 }
 
-/** 金额显示：负数带减号，正数补个 +，一眼看出是进还是出 */
-function signed(amount) {
-  return amount > 0 ? `+${amount}` : String(amount)
+/** 课时流水改到独立页（2026-12-25 用户反馈：铺在详情页里不好翻） */
+function openHours() {
+  router.push({ name: 'student-hours', params: { id: studentId } })
 }
 </script>
 
@@ -335,26 +328,19 @@ function signed(amount) {
           任课老师、出勤、上课内容。请假 / 缺勤也会列出来并标明状态。
         </p>
 
-        <!-- 课时流水 -->
+        <!-- 课时流水（2026-12-25 起改到独立页，带分页） -->
         <p class="section">课时流水</p>
 
         <p v-if="!detail.transactions.length" class="empty">还没有任何流水</p>
 
-        <div v-else class="list">
-          <div v-for="txn in detail.transactions" :key="txn.id" class="list__item">
-            <div class="row">
-              <span>
-                <span class="tag">{{ TXN_LABELS[txn.type] || txn.type }}</span>
-              </span>
-              <strong class="amount" :class="{ 'amount--out': txn.amount < 0 }">
-                {{ signed(txn.amount) }}
-              </strong>
-            </div>
-            <p class="list__meta">
-              {{ formatDateTime(txn.created_at) }}
-              <template v-if="txn.note"> · {{ txn.note }}</template>
-            </p>
-          </div>
+        <div v-else class="toolbar">
+          <button
+            class="btn btn--ghost"
+            type="button"
+            @click="openHours"
+          >
+            查看课时流水（{{ detail.transactions.length }} 条）
+          </button>
         </div>
 
         <template v-if="auth.isAdmin">
@@ -375,14 +361,8 @@ function signed(amount) {
 </template>
 
 <style scoped>
-/* 余额 / 流水金额：比正文重一档，扫一眼就能看到 */
-.balance,
-.amount {
+/* 余额：比正文重一档，扫一眼就能看到 */
+.balance {
   font-size: 18px;
-}
-
-/* 扣课时。用 danger 那组「深字」而不是新引一个红色相 */
-.amount--out {
-  color: var(--color-danger-text);
 }
 </style>
