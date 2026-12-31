@@ -6,10 +6,12 @@
 
 from datetime import date as Date
 from datetime import time as Time
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 
-from app.models import LessonStatus, Role
+from app.models import Attendance, AttendanceStatus, LessonStatus, Role
 
 MY = "/api/attendance/my"
 SUMMARY = "/api/attendance/summary"
@@ -286,3 +288,109 @@ def test_学生课时流水不影响计薪(
 
     assert body["total_hours"] == 2.0
     assert body["total_salary"] == 160.0
+
+
+# ── 2026-12-31：1对1 / 1对2 请假缺勤的课不进工资表 ──
+
+
+def _add_attendance(session, lesson, student, status):
+    session.add(
+        Attendance(lesson_id=lesson.id, student_id=student.id, status=status)
+    )
+    session.commit()
+
+
+def test_1对1请假缺勤不进工资表_出勤才进(
+    client, session, make_class, make_student, make_lesson, make_user, headers_for
+):
+    """★ 2026-12-31 用户反馈：1对1 请假 / 缺勤没扣学生课时，工资表也不能算。"""
+    klass = make_class(name="PAY010", class_type="1对1", rate=80.0)
+    teacher = make_user("13900000120", role=Role.teacher)
+    student = make_student(name="张三")
+    present = make_lesson(
+        klass=klass, teacher=teacher, lesson_date=Date(2026, 10, 1),
+        hours=1.0, status=LessonStatus.completed,
+    )
+    leave = make_lesson(
+        klass=klass, teacher=teacher, lesson_date=Date(2026, 10, 2),
+        hours=2.0, status=LessonStatus.completed,
+    )
+    absent = make_lesson(
+        klass=klass, teacher=teacher, lesson_date=Date(2026, 10, 3),
+        hours=4.0, status=LessonStatus.completed,
+    )
+    _add_attendance(session, present, student, AttendanceStatus.present)
+    _add_attendance(session, leave, student, AttendanceStatus.leave)
+    _add_attendance(session, absent, student, AttendanceStatus.absent)
+
+    body = my(client, headers_for(teacher)).json()
+    assert body["total_hours"] == 1.0
+    assert body["total_salary"] == 80.0
+    assert [lesson["lesson_id"] for lesson in body["lessons"]] == [present.id]
+
+    admin = make_user("13900000121", role=Role.admin)
+    overview = summary(client, headers_for(admin)).json()
+    assert overview["total_hours"] == 1.0
+    assert overview["teachers"][0]["lesson_count"] == 1
+
+    resp = client.get(f"{EXPORT}?month=2026-10", headers=headers_for(teacher))
+    assert resp.status_code == 200
+    ws = load_workbook(BytesIO(resp.content)).active
+    assert ws["D4"].value == 1.0
+    assert ws.max_row == 5  # 表头行 3 + 一行数据 4 + 合计行 5，请假缺勤没进表
+
+
+def test_1对2全员请假整节不算_全员出勤照算(
+    client, session, make_class, make_student, make_lesson, make_user, headers_for
+):
+    klass = make_class(name="PAY011", class_type="1对2", rate=100.0)
+    teacher = make_user("13900000122", role=Role.teacher)
+    first = make_student(name="张三")
+    second = make_student(name="李四")
+    leave_lesson = make_lesson(
+        klass=klass, teacher=teacher, lesson_date=Date(2026, 10, 1),
+        hours=2.0, status=LessonStatus.completed,
+    )
+    present_lesson = make_lesson(
+        klass=klass, teacher=teacher, lesson_date=Date(2026, 10, 2),
+        hours=1.5, status=LessonStatus.completed,
+    )
+    for student in (first, second):
+        _add_attendance(session, leave_lesson, student, AttendanceStatus.leave)
+        _add_attendance(session, present_lesson, student, AttendanceStatus.present)
+
+    body = my(client, headers_for(teacher)).json()
+    assert body["total_hours"] == 1.5
+    assert body["total_salary"] == 150.0
+    assert [lesson["lesson_id"] for lesson in body["lessons"]] == [present_lesson.id]
+
+
+def test_小班请假缺勤照样算工资(
+    client, session, make_class, make_student, make_lesson, make_user, headers_for
+):
+    """小班请假也扣学生课时（整班一起走），所以老师照样算工资。"""
+    klass = make_class(name="PAY012", class_type="1对3", rate=100.0)
+    teacher = make_user("13900000123", role=Role.teacher)
+    student = make_student(name="张三")
+    lesson = make_lesson(
+        klass=klass, teacher=teacher, hours=2.0, status=LessonStatus.completed
+    )
+    _add_attendance(session, lesson, student, AttendanceStatus.leave)
+
+    body = my(client, headers_for(teacher)).json()
+    assert body["total_hours"] == 2.0
+    assert body["total_salary"] == 200.0
+
+
+def test_没有考勤记录的历史课照算(
+    client, make_class, make_lesson, make_user, headers_for
+):
+    """没有任何 attendance 行的历史数据按旧口径保留，不误伤。"""
+    klass = make_class(name="PAY013", class_type="1对1", rate=80.0)
+    teacher = make_user("13900000124", role=Role.teacher)
+    make_lesson(
+        klass=klass, teacher=teacher, hours=1.0, status=LessonStatus.completed
+    )
+
+    body = my(client, headers_for(teacher)).json()
+    assert body["total_hours"] == 1.0

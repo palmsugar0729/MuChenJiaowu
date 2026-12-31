@@ -190,6 +190,7 @@ codes/server/
 - **`/approvals/my` 只给老师看自己的**（2026-10-29 加回来）：课程详情页只带最近一条申请，提交过两次之后前一条（比如撤回的那条）就看不见了，所以「我的」页给一个入口列全部历史。它按 **`id desc`**（新的在上，跟 `latest_for_lesson` 同口径）。⚠️ 改期申请的撤回仍在课程详情页；**排课申请没有课程详情页**，所以 pending 时在「我的申请」页给一个撤回按钮。管理员调用拿到空列表，不额外 403
 - **`payload` 只由 `services/approvals.py` 自己写、自己读**（`dump_reschedule` / `parse_reschedule`）。解析失败 → **500 不吞** —— 吞掉会让管理员对着一份「空的」申请点通过，课改了却看不出改了什么
 - **计薪只算 `status='completed'` 的课**，课时费 = `hours × lessons.rate`（**快照**）。`GET /attendance/my`、`/summary`、`/export` 三处**共用 `services/payroll.month_rows()` 同一条查询**，汇总由明细行现加（不写 `GROUP BY`，免得引入第二种口径）——屏幕上看到多少，下载下来就是多少
+- ★ **1对1 / 1对2 的课，考勤没人出勤（全请假 / 缺勤）不进工资表**（用户 2026-12-31 定）：这两档学生没来就不扣课时，老师也不能算这节课时费 → 学生账和工资表必须一致。⚠️ 判据是「`class_type` 属于 `PER_STUDENT_HOURS_TYPES` 且**有 attendance 行、但其中没有 `present`**」；小班 / 自定义班型请假也扣学生课时，照常算工资。⚠️ **没有任何 attendance 行的历史课**按旧口径保留（不误伤老数据 / 对拍测试）。只改 `services/payroll.month_rows()` 这一条查询，`/my`、`/summary`、`/export` 自动一起变
 - **工资表必须与桌面版逐单元格一致**：那张表是交给领导的，格式一个字都不能改。⚠️ 是**单元格**一致不是**字节**一致（openpyxl 每次 `save()` 都往 `docProps/core.xml` 写时间戳）。`tests/test_export.py` 直接加载 `codes/desktop/excel_exporter.py` 对拍，`dist/records.json` 那份真实数据也再对一遍
 - **工资表要用 `sum(hours × rate)` 先乘后加最后才舍入**：Excel 里合计那格是 `=SUM(F4:Fn)`，而 F 是未舍入的 `=D*E`。逐节舍入再相加会差一分钱
 - **导出月份 `month` 必填，不做「省略 = 当月」**：服务器时区若是 UTC，月初 00:00~08:00 会把当月算成上个月。前端一律用 `monthOf(todayISO())` 按本地时间算好再传
@@ -491,6 +492,11 @@ codes/web/src/
   > 排课流水（所有状态、可分页）；③ 学生详情「查看课时流水」→ `/students/:id/hours`
   > （独立页、可分页）；④ 完成上课后「顺排下一节」（方案 B，仅当次出现，管理员直接建 /
   > 老师走审批，复制备注、不复制内容、费率重新快照）。**无表结构变更。**
+- [x] **试运行反馈第五批**（2026-12-31，423 个测试全绿）
+  > **请假 / 缺勤（没扣学生课时）的 1对1 / 1对2 课不再进工资表**；
+  > 小班 / 自定义班型照常算；无 attendance 行的历史课按旧口径保留。
+  > 只改 `services/payroll.month_rows()`，`/attendance/my`、`/summary`、`/export` 一起生效。
+  > **无表结构变更。**
 - [ ] **下一步**：Phase 6 微信小程序
 
 ---

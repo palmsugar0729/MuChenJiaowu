@@ -9,6 +9,10 @@
 ⚠️ 薪资只能用 `lessons.rate`（排课时的快照），**绝不 JOIN `classes.rate`**。
    改一次班级费率不该篡改历史工资表 —— 这是全项目的硬规则。
 
+★ 2026-12-31 用户反馈：**1对1 / 1对2 的课，考勤里没人出勤（全是请假 / 缺勤）
+  不进工资表** —— 学生没扣课时，老师也不该算这节课时费。小班 / 自定义班型请假
+  也扣课时，照常算工资。没有任何 attendance 行的历史课（老数据）按旧口径保留。
+
 ⚠️ 与别的 service 一样：**不 commit**（这里全是只读，本来也不需要）。
 """
 
@@ -16,10 +20,12 @@ from dataclasses import dataclass
 from datetime import date as Date
 from datetime import time as Time
 
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
+from app.core.class_rules import PER_STUDENT_HOURS_TYPES
 from app.exporters.salary_excel import ExportRow, TeacherSheet
-from app.models import Class, Lesson, LessonStatus, User
+from app.models import Attendance, AttendanceStatus, Class, Lesson, LessonStatus, User
 from app.services.lessons import month_bounds
 
 
@@ -78,11 +84,27 @@ def month_rows(
     month: str,
     teacher_id: int | None = None,
 ) -> list[PayrollRow]:
-    """某月所有**已完成**的课，按老师、日期、时间排序。
+    """某月所有**计入工资**的已完成课程，按老师、日期、时间排序。
 
     `teacher_id=None` → 全体老师（一条查询查完，避免 N+1）。
+
+    ★ 2026-12-31 用户反馈：**1对1 / 1对2 的课，学生请假 / 缺勤（没扣课时）
+      不能进工资表** —— 人没来这节课没上，学生不扣课时，老师也不该拿课时费。
+      小班 / 自定义班型请假也扣课时，照常算工资。
+      ⚠️ 没有任何 `attendance` 行的课（历史数据 / 老数据）按旧口径保留，不误伤。
     """
     first, last = month_bounds(month)  # 格式不对会 400
+
+    # 这节课有没有考勤记录 / 有没有人出勤（相关子查询）
+    has_attendance = select(1).where(Attendance.lesson_id == Lesson.id).exists()
+    has_present = (
+        select(1)
+        .where(
+            Attendance.lesson_id == Lesson.id,
+            Attendance.status == AttendanceStatus.present,
+        )
+        .exists()
+    )
 
     statement = (
         select(
@@ -104,6 +126,11 @@ def month_rows(
             Lesson.status == LessonStatus.completed,
             Lesson.lesson_date >= first,  # 月初当天算
             Lesson.lesson_date <= last,  # 月末当天也算
+            or_(
+                Class.class_type.notin_(sorted(PER_STUDENT_HOURS_TYPES)),
+                ~has_attendance,
+                has_present,
+            ),
         )
         # 前面两个键决定多人导出时 sheet 的顺序；后面三个是组内顺序，
         # 与桌面版 sorted_records() 的 (date, start_time) 对齐，
